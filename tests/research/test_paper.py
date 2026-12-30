@@ -18,10 +18,12 @@ from quant_backtester.backtest.schedule import EverySession
 from quant_backtester.backtest.timetable import BacktestTimetable
 from quant_backtester.data.calendars import TradingCalendar
 from quant_backtester.data.repository import MarketDataRepository
+from quant_backtester.data.schemas import ActionType
 from quant_backtester.execution.costs import CostModel
 from quant_backtester.execution.model import ExecutionModel
 from quant_backtester.provenance import SourceState, SourceStatus
 from quant_backtester.research.paper import (
+    PaperEntry,
     PaperLog,
     PaperPlan,
     PaperPlanBroken,
@@ -39,6 +41,7 @@ STRATEGY = BuyAndHold(instruments=("ETF_EU",))
 AT = datetime(2026, 9, 26, 22, 0, tzinfo=UTC)
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 PARIS = ZoneInfo("Europe/Paris")
+COMMITTED_LOGS = Path(__file__).resolve().parents[2] / "research" / "paper"
 
 
 @pytest.fixture
@@ -520,3 +523,52 @@ def test_a_complete_line_of_bytes_that_are_not_text_stops_the_run(
         stream.write(b"\xff\xfe not utf-8\n")
     with pytest.raises(PaperPlanBroken, match="edited or damaged"):
         log.entries()
+
+
+def test_a_split_is_logged_and_no_other_line_mentions_it(
+    plan: PaperPlan,
+    plan_runner: StrategyRunner,
+    repository: MarketDataRepository,
+    make_bars: Callable[..., pd.DataFrame],
+    make_actions: Callable[..., pd.DataFrame],
+    xpar: TradingCalendar,
+    tmp_path: Path,
+) -> None:
+    """The holdings double without a fill, so the line says why, and only that line."""
+    days = [date(2026, 9, 9), date(2026, 9, 10), date(2026, 9, 11), date(2026, 9, 14)]
+    prices = {day: 50.0 if day >= days[2] else 100.0 for day in days}
+    repository.save_checked_bars("ETF_EU", make_bars("ETF_EU", xpar, prices))
+    known = datetime(2026, 9, 11, 9, 0, tzinfo=PARIS)
+    repository.save_corporate_actions(
+        make_actions([("ETF_EU", ActionType.SPLIT, days[2], 2.0, known)])
+    )
+    result = run_plan(plan, plan_runner, STRATEGY, EverySession(), days[3])
+    assert result is not None
+    log = log_of(plan, tmp_path)
+
+    log.extend(entries_of(result), git_commit=COMMIT, logged_at=AT)
+
+    entries = [json.loads(line)["entry"] for line in log.path.read_text().splitlines()[1:]]
+    assert ["corporate_actions" in entry for entry in entries] == [False, False, True, False]
+    assert entries[2]["corporate_actions"] == [
+        {
+            "type": "SPLIT",
+            "instrument_id": "ETF_EU",
+            "ex_date": "2026-09-11",
+            "ratio": 2.0,
+            "quantity_before": 100.0,
+            "quantity_after": 200.0,
+        }
+    ]
+    assert entries[2]["fills"] == []
+    assert [entry["net_equity"] for entry in entries] == [10_000.0] * 4
+    # Read back and run again: the same sessions, nothing to add.
+    assert log.extend(entries_of(result), git_commit=COMMIT, logged_at=AT) == []
+
+
+@pytest.mark.parametrize("path", sorted(COMMITTED_LOGS.glob("*.jsonl")), ids=lambda path: path.stem)
+def test_the_committed_logs_are_read_and_written_back_unchanged(path: Path) -> None:
+    """The format of a logged line may gain a field, never change one that exists."""
+    for line in path.read_text(encoding="utf-8").splitlines()[1:]:
+        logged = json.loads(line)["entry"]
+        assert PaperEntry(**logged).as_dict() == logged

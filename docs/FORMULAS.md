@@ -76,6 +76,16 @@ costs included:
 ```
 purchase of Δq at price K:   P̄' = (q · P̄ + Δq · K) / (q + Δq)
 sale of Δq              :   P̄' = P̄
+split of ratio r        :   q' = q · r,   P̄' = P̄ / r
+```
+
+**Fraction left by a split**, for an instrument dealt in lots of `step`
+(`backtest/engine.py`), paid at the first open `O` from the ex-date on, at no
+cost:
+
+```
+kept    q'' = floor(q' / step + 10⁻⁹) · step
+cash    + (q' − q'') · O
 ```
 
 It is not a tax calculation by lot.
@@ -107,6 +117,9 @@ V_d = C + Σ q_j · P_j^d       P_j^d = the close of j known at the decision,
                               or its last known price if it is missing
 q_i* = w_i · V_d / P_i^d      (order refused, NO_DECISION_PRICE, if i has no close)
 ```
+
+`P_j^d` is divided by `r` if `j` splits between the decision and the open: the
+quantities are then set in the units the order trades in.
 
 A held line without a close at the decision is never valued at zero: that
 reduced `V_d` by its weight and made the other lines sell as much.

@@ -16,6 +16,7 @@ import pytest
 
 from quant_backtester.backtest.config import BacktestConfig
 from quant_backtester.backtest.context import StrategyContext
+from quant_backtester.backtest.corporate_actions import SplitBooked
 from quant_backtester.backtest.engine import BacktestEngine
 from quant_backtester.backtest.records import BacktestRecord
 from quant_backtester.backtest.result import BacktestResult
@@ -492,3 +493,11 @@ def test_a_result_needs_the_fingerprint_of_what_produced_it() -> None:
             strategy_definition={},
             strategy_fingerprint="",
         )
+
+
+def test_a_split_is_not_recorded_with_a_book_valued_before_it() -> None:
+    """The valuation prices would be in the old units and the quantity in the new ones."""
+    late = SplitBooked("A", DAY, 2.0, 5.0, 10.0, CLOSE + timedelta(minutes=1))
+
+    with pytest.raises(ValueError, match="before it"):
+        a_record(splits=(late,))

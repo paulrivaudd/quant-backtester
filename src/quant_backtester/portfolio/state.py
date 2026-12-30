@@ -274,6 +274,80 @@ class PortfolioState:
         holdings[instrument_id] = self.holdings[instrument_id].sold(quantity)
         return PortfolioState(as_of=at, cash=cash, holdings=holdings)
 
+    def split(self, instrument_id: str, ratio: float, at: datetime) -> PortfolioState:
+        """Return the book after a split of one held instrument. No cash moves.
+
+        Parameters
+        ----------
+        instrument_id : str
+            What was split.
+        ratio : float
+            New units per old one.
+        at : datetime
+            When it is booked. Never before the state it changes.
+
+        Returns
+        -------
+        PortfolioState
+            The new book, whose position may hold a fraction of a lot.
+
+        Raises
+        ------
+        ValueError
+            If the instrument is not held, the ratio is not a finite positive
+            number, or the split is booked before this state.
+        """
+        self._require_not_before(at)
+        if instrument_id not in self.holdings:
+            raise ValueError(f"{instrument_id} is not held, so no split of it is booked")
+        holdings = dict(self.holdings)
+        holdings[instrument_id] = self.holdings[instrument_id].split(ratio)
+        return PortfolioState(as_of=at, cash=self.cash, holdings=holdings)
+
+    def fraction_paid(
+        self, instrument_id: str, remaining: float, cash_received: float, at: datetime
+    ) -> PortfolioState:
+        """Return the book after a fraction of a position was paid in cash.
+
+        Parameters
+        ----------
+        instrument_id : str
+            What the fraction was of.
+        remaining : float
+            Units kept, zero or more: a count of whole lots, given rather than
+            subtracted so that no floating-point dust stays in the position.
+        cash_received : float
+            What was paid for the rest.
+        at : datetime
+            When it was paid. Never before the state it changes.
+
+        Returns
+        -------
+        PortfolioState
+            The new book, at the same average cost per unit. A position
+            smaller than one lot disappears from it.
+
+        Raises
+        ------
+        ValueError
+            If the instrument is not held, no less is kept than was held, the
+            cash is not a finite positive number, or the payment is dated
+            before this state.
+        """
+        self._require_not_before(at)
+        if instrument_id not in self.holdings:
+            raise ValueError(f"{instrument_id} is not held, so no fraction of it is paid")
+        current = self.holdings[instrument_id]
+        if not remaining < current.quantity:
+            raise ValueError(
+                f"{instrument_id}: keeping {remaining} of {current.quantity} leaves no "
+                "fraction to pay"
+            )
+        require_finite_positive(cash_received, "cash_received")
+        holdings = dict(self.holdings)
+        holdings[instrument_id] = Holding(instrument_id, remaining, current.average_cost)
+        return PortfolioState(as_of=at, cash=self.cash + cash_received, holdings=holdings)
+
     def _require_not_before(self, at: datetime) -> None:
         """Raise unless ``at`` is a timezone-aware instant no earlier than this state."""
         _require_aware(at, "at")

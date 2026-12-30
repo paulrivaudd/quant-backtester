@@ -11,6 +11,7 @@ The arithmetic is deliberately closed. For one instrument on one session::
     pnl = quantity_after * close        (what the position is worth tonight)
         - quantity_before * close_before  (what it was worth last night)
         + cash_flow of the fills          (what changed hands at the open)
+        + fractions paid in cash          (what a split left below a lot)
 
 Summed over every instrument and every session, that is exactly the change in
 the book's equity - cash has no other way in or out. The reconciliation is not
@@ -138,6 +139,7 @@ class InstrumentAttribution:
                 set(record.quantities)
                 | set(previous_quantities)
                 | {fill.instrument_id for fill in record.fills}
+                | {paid.instrument_id for paid in record.fractions_paid}
             )
             for name in names:
                 tonight = record.quantities.get(name, 0.0) * record.valuation_prices.get(name, 0.0)
@@ -150,6 +152,8 @@ class InstrumentAttribution:
                 market_cost[name] = market_cost.get(name, 0.0) + fill.market_cost
                 traded[name] = traded.get(name, 0.0) + fill.traded_value
                 fill_count[name] = fill_count.get(name, 0) + 1
+            for paid in record.fractions_paid:
+                pnl[paid.instrument_id] = pnl.get(paid.instrument_id, 0.0) + paid.cash
             for name in record.quantities:
                 held[name] = held.get(name, 0) + 1
             previous_quantities = record.quantities

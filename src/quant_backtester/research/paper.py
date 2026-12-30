@@ -50,7 +50,7 @@ import json
 import os
 import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -212,6 +212,11 @@ class PaperEntry:
         Cash after the session.
     net_equity : float
         The book's worth at its close.
+    corporate_actions : list[dict[str, object]]
+        Splits booked and fractions paid in cash before its orders: what
+        changed the holdings or the cash without a fill. Written only on a
+        session that has one, so every other line of a log is what it was
+        before this field existed.
     """
 
     session_date: str
@@ -223,10 +228,18 @@ class PaperEntry:
     holdings: dict[str, float]
     cash: float
     net_equity: float
+    corporate_actions: list[dict[str, object]] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, object]:
+        """Return the entry as it is logged: without ``corporate_actions`` when there is none."""
+        logged = asdict(self)
+        if not self.corporate_actions:
+            del logged["corporate_actions"]
+        return logged
 
     def as_json(self) -> str:
         """Return the entry as canonical JSON."""
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        return json.dumps(self.as_dict(), sort_keys=True, separators=(",", ":"))
 
 
 def entries_of(result: StrategyResult) -> list[PaperEntry]:
@@ -305,6 +318,29 @@ def entries_of(result: StrategyResult) -> list[PaperEntry]:
                 },
                 cash=float(record.cash),
                 net_equity=float(record.net_equity),
+                corporate_actions=[
+                    *(
+                        {
+                            "type": "SPLIT",
+                            "instrument_id": split.instrument_id,
+                            "ex_date": split.ex_date.isoformat(),
+                            "ratio": float(split.ratio),
+                            "quantity_before": float(split.quantity_before),
+                            "quantity_after": float(split.quantity_after),
+                        }
+                        for split in record.splits
+                    ),
+                    *(
+                        {
+                            "type": "FRACTION_PAID",
+                            "instrument_id": paid.instrument_id,
+                            "quantity": float(paid.quantity),
+                            "price": float(paid.price),
+                            "cash": float(paid.cash),
+                        }
+                        for paid in record.fractions_paid
+                    ),
+                ],
             )
         )
     return entries
@@ -656,7 +692,7 @@ class PaperLog:
                 lines += [
                     json.dumps(
                         {
-                            "entry": asdict(entry),
+                            "entry": entry.as_dict(),
                             "logged_with": {
                                 "git_commit": git_commit,
                                 "logged_at": logged_at.isoformat(),

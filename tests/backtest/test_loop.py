@@ -1263,25 +1263,6 @@ def test_a_gauge_universe_is_asked_about_the_session_being_decided(
 # --- corporate actions -----------------------------------------------------------------
 
 
-def test_a_split_on_a_held_position_stops_the_run(
-    make_market: Callable[..., MarketDataReader],
-    make_bars: Callable[..., pd.DataFrame],
-    make_actions: Callable[..., pd.DataFrame],
-    xpar: TradingCalendar,
-    calendars: CalendarRegistry,
-    prices: Callable[..., dict[date, float]],
-) -> None:
-    """Holding the quantity through a split would show a collapse that never happened."""
-    open_of_the_eleventh = datetime(2026, 9, 11, 9, 0, tzinfo=PARIS_ZONE)
-    market = make_market(
-        {"ETF_EU": make_bars("ETF_EU", xpar, prices(100.0, 1.0))},
-        make_actions([("ETF_EU", ActionType.SPLIT, date(2026, 9, 11), 2.0, open_of_the_eleventh)]),
-    )
-
-    with pytest.raises(UnsupportedCorporateAction, match="ETF_EU is held and goes ex on a SPLIT"):
-        run_over(market, calendars, AlwaysHold({"ETF_EU": 1.0}))
-
-
 def test_a_dividend_on_a_held_position_stops_the_run(
     make_market: Callable[..., MarketDataReader],
     make_bars: Callable[..., pd.DataFrame],

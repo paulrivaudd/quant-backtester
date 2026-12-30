@@ -123,11 +123,12 @@ declared in `backtest/timetable.py` and recorded with the result:
 - **Decision, 23:00 Paris.** Late enough for the same day's New York close to
   be published: a US session and a European session are thus comparable. The
   signals are computed and the strategy sets a target.
-- **Corporate action check, before the open.** If a held position goes
-  ex-date on an action (split, dividend…) since the previous session, the run
-  stops with `UnsupportedCorporateAction`. It stops even if the strategy was
-  about to sell at that open, because the sale would take place after the
-  event. See [CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md).
+- **Corporate actions, before the orders.** A split of a held position since
+  the previous session multiplies its quantity and divides its average cost;
+  the fraction of a lot it leaves is paid in cash at the first opening price.
+  On any other action (dividend, spin-off) the run stops with
+  `UnsupportedCorporateAction`. It stops even if the strategy was about to
+  sell at that open, because the sale would take place after the event. See [CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md).
 - **Execution, the next session's open.** Orders are sized and filled at the
   opening auction price (`Sizing.AT_AUCTION`, the default). `Sizing.AT_DECISION`
   freezes the quantities at the decision close, like an order placed the day
@@ -153,7 +154,8 @@ StrategyRunner.run(strategy, universe, start, end, schedule=...)
  ├─ reference calendar -> sessions         (never freq="B")
  │
  └─ BacktestEngine, for each session:
-      0. check        held position going ex-date -> UnsupportedCorporateAction
+      0. actions      split of a held position -> new quantity, fraction paid in cash
+                      any other action on one  -> UnsupportedCorporateAction
       1. execution    pending orders -> fills at the opening price, costs, rejects
       2. valuation    book marked at the available closes
       3. if the session is in the schedule:

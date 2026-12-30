@@ -95,3 +95,21 @@ def test_a_holding_cannot_be_edited_afterwards() -> None:
 
     with pytest.raises(AttributeError):
         held.quantity = 4.0  # type: ignore[misc]
+
+
+def test_a_split_multiplies_the_units_and_divides_what_each_cost() -> None:
+    """Ten at 100 through a 2-for-1 are twenty at 50: the position cost the same."""
+    assert Holding("A", 10.0, average_cost=100.0).split(2.0) == Holding("A", 20.0, 50.0)
+    assert Holding("A", 10.0).split(0.125) == Holding("A", 1.25)
+
+
+@pytest.mark.parametrize("held", [3.0, 294.0, 1_000_002.0])
+def test_a_split_by_a_third_gives_whole_units(held: float) -> None:
+    """A third is not a floating-point number, and a third of 294 is 98."""
+    assert Holding("A", held).split(1.0 / 3.0).quantity == held / 3.0
+
+
+@pytest.mark.parametrize("ratio", [0.0, -2.0, float("nan"), float("inf")])
+def test_a_ratio_that_is_not_one_is_refused(ratio: float) -> None:
+    with pytest.raises(ValueError, match="ratio"):
+        Holding("A", 10.0).split(ratio)

@@ -287,3 +287,36 @@ def test_a_valuation_is_stamped_with_a_timezone() -> None:
     """It belongs to one instant."""
     with pytest.raises(ValueError, match="timezone-aware"):
         ValuationResult(as_of=datetime(2026, 9, 14, 23, 0), equity=0.0, prices={})
+
+
+# -- a split -------------------------------------------------------------------
+
+
+def test_a_split_changes_the_units_and_not_the_cash() -> None:
+    state = book(A=10.0, B=3.0).split("A", 2.0, LATER)
+
+    assert dict(state.quantities) == {"A": 20.0, "B": 3.0}
+    assert state.cash == 1_000.0
+    assert state.as_of == LATER
+
+
+def test_a_fraction_is_paid_and_the_whole_units_stay() -> None:
+    state = book(A=1.25).fraction_paid("A", 1.0, 200.0, LATER)
+
+    assert state.quantity("A") == 1.0
+    assert state.cash == 1_200.0
+    assert not book(A=0.5).fraction_paid("A", 0.0, 400.0, LATER).holds("A")
+
+
+def test_neither_applies_to_what_is_not_held_or_to_the_past() -> None:
+    with pytest.raises(ValueError, match="B is not held"):
+        book(A=1.0).split("B", 2.0, LATER)
+    with pytest.raises(ValueError, match="B is not held"):
+        book(A=1.0).fraction_paid("B", 0.0, 1.0, LATER)
+    with pytest.raises(ValueError, match="time runs one way"):
+        book(A=1.0).split("A", 2.0, AS_OF - timedelta(days=1))
+
+
+def test_a_payment_for_no_fraction_is_refused() -> None:
+    with pytest.raises(ValueError, match="no fraction to pay"):
+        book(A=1.0).fraction_paid("A", 1.0, 1.0, LATER)

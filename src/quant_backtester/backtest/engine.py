@@ -34,11 +34,17 @@ the spread, the slippage and the commission. Re-running the strategy without
 costs would let the two books hold different things and stop them being
 comparable at all.
 
-What this version does not model is stated rather than approximated: a corporate
-action on a position the book holds - a split, a dividend - stops the run. The
-funds it trades today are accumulating and have not split, and a position that
-silently halved overnight, or a dividend that never reached the cash, would be
-worse than a run that refuses to continue.
+A split of a held position is booked before the orders of its ex-date: the
+quantity is multiplied by the ratio, the average cost divided by it, and what
+is left below a whole lot is paid in cash at the first opening price printed
+from then on, at no cost. Every price of before the split the run still needs -
+the closes quantities were fixed on, a last known price - is restated in the
+new units before it meets the new quantity.
+
+What this version does not model is stated rather than approximated: any other
+corporate action on a position the book holds - a dividend, a spin-off - stops
+the run. A dividend that never reached the cash would be worse than a run that
+refuses to continue.
 """
 
 from __future__ import annotations
@@ -50,15 +56,22 @@ from typing import Protocol, cast
 
 from quant_backtester.backtest.config import BacktestConfig
 from quant_backtester.backtest.context import StrategyContext
+from quant_backtester.backtest.corporate_actions import FractionPaid, SplitBooked
 from quant_backtester.backtest.market import StrategyMarketView
 from quant_backtester.backtest.records import BacktestRecord
 from quant_backtester.backtest.result import BacktestResult
 from quant_backtester.data.calendars import CalendarCoverageError, CalendarRegistry
 from quant_backtester.data.instruments import InstrumentRegistry
-from quant_backtester.data.reader import MarketDataReader
-from quant_backtester.data.schemas import BarField
+from quant_backtester.data.reader import MarketDataReader, Observation, PointInTimeReader
+from quant_backtester.data.schemas import ActionType, BarField
 from quant_backtester.data.universes import StaticUniverse, UniverseSource, universe_definition
-from quant_backtester.execution.model import Execution, ExecutionModel, Sizing
+from quant_backtester.execution.model import (
+    Execution,
+    ExecutionModel,
+    Sizing,
+    opening_price,
+)
+from quant_backtester.execution.rounding import is_whole_lots, round_down_to_lot
 from quant_backtester.portfolio.allocation import PortfolioDecision, PortfolioModel
 from quant_backtester.portfolio.constraints import check_trading_universe
 from quant_backtester.portfolio.state import PortfolioState, ValuationResult, value_state
@@ -117,12 +130,28 @@ class StrategyMutated(RuntimeError):
 class UnsupportedCorporateAction(RuntimeError):
     """Raised when a held position goes through a corporate action this version does not book.
 
-    A split multiplies the shares and divides the price overnight; a dividend
-    moves value from the price into the cash. Holding the quantity still would
-    show the first as a collapse and the second as a loss, and neither ever
-    happened - so the run stops, and says which action on which day, rather
-    than report either.
+    A dividend moves value from the price into the cash, and a spin-off into
+    another security. Holding on without booking them would show a loss that
+    never happened - so the run stops, and says which action on which day,
+    rather than report it.
+
+    A split is booked, except when it is learnt too late to be booked before
+    the first price in the new units: after the session's orders, or on a
+    later session. The book was then valued, and may have traded, in units
+    that were no longer the instrument's.
     """
+
+
+@dataclass(frozen=True, slots=True)
+class _Checkpoint:
+    """An instant up to which the corporate actions of held positions were looked at."""
+
+    session: date
+    at: datetime
+
+    def covers(self, ex_date: date, available_at: datetime) -> bool:
+        """Return whether an action was in effect, and known, at this instant."""
+        return ex_date <= self.session and available_at <= self.at
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,7 +273,8 @@ class BacktestEngine:
         StrategyMutated
             If the strategy's definition changed while it was deciding.
         UnsupportedCorporateAction
-            If a held position goes through a split or a dividend.
+            If a held position goes through a corporate action other than a
+            split, or through a split learnt after the first price it affects.
 
         Notes
         -----
@@ -289,12 +319,21 @@ class BacktestEngine:
         pending: PortfolioDecision | None = None
         pending_from: date | None = None
         standing = 0.0
-        previous: date | None = None
+        checked: _Checkpoint | None = None
         records: list[BacktestRecord] = []
 
         for session_date in sessions:
             execution_at = timetable.execution_instant(session_date)
-            self._require_no_corporate_action(state, previous, session_date, execution_at)
+            opening = _Checkpoint(session_date, execution_at)
+            state, splits = self._book_splits(state, checked, opening)
+            for split in splits:
+                if split.instrument_id in last_known:
+                    last_known[split.instrument_id] /= split.ratio
+            state, fractions = self._pay_fractions(state, opening)
+            # The same payment in both books: it carries no cost to take out.
+            for paid in fractions:
+                gross_cash = gross_cash + paid.cash
+                last_known[paid.instrument_id] = paid.price
             execution: Execution | None = None
             if pending is not None:
                 execution = self._execute(state, pending, session_date, execution_at, last_known)
@@ -305,7 +344,10 @@ class BacktestEngine:
                     gross_cash = gross_cash + fill.gross_cash_flow
                     last_known[fill.instrument_id] = fill.market_price
             valuation_at = timetable.valuation_instant(session_date)
-            valuation = self._value(state, valuation_at, last_known)
+            closing = _Checkpoint(session_date, valuation_at)
+            self._require_nothing_since(state, opening, closing)
+            checked = closing
+            valuation = self._value(state, closing, last_known)
             last_known.update(valuation.prices)
             decision: PortfolioDecision | None = None
             decision_at: datetime | None = None
@@ -332,13 +374,14 @@ class BacktestEngine:
                     rejects=execution.rejects if execution is not None else (),
                     decision_time=decision_at,
                     decision=decision,
+                    splits=splits,
+                    fractions_paid=fractions,
                 )
             )
             # Not a decision session: nothing is asked, so nothing is sent at the
             # next open. What stands is the last decision, which the book holds.
             pending = decision
             pending_from = session_date if decision is not None else None
-            previous = session_date
 
         if self.strategy.fingerprint() != fingerprint:
             raise StrategyMutated(
@@ -395,40 +438,175 @@ class BacktestEngine:
                 )
                 seen |= new
 
-    def _require_no_corporate_action(
-        self, state: PortfolioState, previous: date | None, session_date: date, at: datetime
-    ) -> None:
-        """Raise if a held position goes ex on a corporate action since the last session.
+    def _due(
+        self, instrument_id: str, since: _Checkpoint, until: _Checkpoint
+    ) -> list[tuple[ActionType, date, float]]:
+        """Return the actions that took effect, or became known, between two instants.
+
+        Parameters
+        ----------
+        instrument_id : str
+            Instrument to look at.
+        since, until : _Checkpoint
+            The two instants. An action is in effect at one of them once its
+            ex-date is no later than the session and it was knowable at the
+            instant: at the open of its ex-date, the first price it affects.
+
+        Returns
+        -------
+        list[tuple[ActionType, date, float]]
+            Type, ex-date and value, in ex-date order.
+        """
+        actions = self.reader.at(until.at).corporate_actions(instrument_id)
+        return [
+            (ActionType(kind), ex_date, float(value))
+            for kind, ex_date, value, available_at in zip(
+                actions["action_type"],
+                actions["ex_date"],
+                actions["value"],
+                actions["available_at_utc"],
+                strict=True,
+            )
+            if until.covers(ex_date, available_at) and not since.covers(ex_date, available_at)
+        ]
+
+    def _book_splits(
+        self, state: PortfolioState, checked: _Checkpoint | None, opening: _Checkpoint
+    ) -> tuple[PortfolioState, tuple[SplitBooked, ...]]:
+        """Apply the splits of held positions, before anything is traded in the new units.
 
         Parameters
         ----------
         state : PortfolioState
             The book before this session's fills.
-        previous : date | None
-            The previous session of the run; ``None`` on the first, when
-            nothing is held yet.
-        session_date : date
-            The session about to be walked.
-        at : datetime
-            Its execution instant: an action is knowable at the open of its
-            ex-date, which is the first price it affects.
+        checked : _Checkpoint | None
+            The previous session's valuation; ``None`` on the first session,
+            when nothing is held yet.
+        opening : _Checkpoint
+            The execution instant of the session about to be walked.
+
+        Returns
+        -------
+        tuple[PortfolioState, tuple[SplitBooked, ...]]
+            The book in the new units, and what was booked, in instrument
+            order then ex-date order.
+
+        Raises
+        ------
+        UnsupportedCorporateAction
+            On any other action, whatever the strategy was about to do at
+            this open - a sale would take place after the event - and on a
+            split whose ex-date is no later than the previous session.
         """
-        if previous is None or not state.holdings:
-            return
-        market = self.reader.at(at)
+        if checked is None:
+            return state, ()
+        booked: list[SplitBooked] = []
         for instrument_id in state.holdings:
-            actions = market.corporate_actions(instrument_id)
-            for action_type, ex_date, value in zip(
-                actions["action_type"], actions["ex_date"], actions["value"], strict=True
-            ):
-                if previous < ex_date <= session_date:
-                    raise UnsupportedCorporateAction(
-                        f"{instrument_id} is held and goes ex on a {action_type} of {value} on "
-                        f"{ex_date}. This version does not book a corporate action on a "
-                        "position - a split would read as a collapse of the price and a "
-                        "dividend would never reach the cash - so the run stops rather than "
-                        "report either."
+            for kind, ex_date, value in self._due(instrument_id, checked, opening):
+                if kind is not ActionType.SPLIT:
+                    raise _unsupported(instrument_id, kind, ex_date, value)
+                if ex_date <= checked.session:
+                    raise _learnt_late(instrument_id, kind, ex_date, value, opening.at)
+                before = state.quantity(instrument_id)
+                state = state.split(instrument_id, value, opening.at)
+                booked.append(
+                    SplitBooked(
+                        instrument_id=instrument_id,
+                        ex_date=ex_date,
+                        ratio=value,
+                        quantity_before=before,
+                        quantity_after=state.quantity(instrument_id),
+                        at=opening.at,
                     )
+                )
+        return state, tuple(booked)
+
+    def _require_nothing_since(
+        self, state: PortfolioState, opening: _Checkpoint, closing: _Checkpoint
+    ) -> None:
+        """Raise if a held position went through an action between the open and the valuation.
+
+        Notes
+        -----
+        It happens to an instrument whose venue opens after the run's
+        execution instant: its ex-date is this session, and nothing said so
+        when the orders were sent. The close about to value the book is in the
+        new units and the quantity is not.
+        """
+        for instrument_id in state.holdings:
+            for kind, ex_date, value in self._due(instrument_id, opening, closing):
+                if kind is not ActionType.SPLIT:
+                    raise _unsupported(instrument_id, kind, ex_date, value)
+                raise _learnt_late(instrument_id, kind, ex_date, value, closing.at)
+
+    def _pay_fractions(
+        self, state: PortfolioState, opening: _Checkpoint
+    ) -> tuple[PortfolioState, tuple[FractionPaid, ...]]:
+        """Pay in cash what a split left below a whole lot, at this session's open.
+
+        Notes
+        -----
+        Only a split can leave such a position: orders are whole lots. Without
+        an opening price of this very session the fraction stays in the book,
+        valued with the rest, and is paid at the first open that prints; until
+        then the line cannot be traded, for want of the same price. An
+        instrument dealt in fractions has none to pay.
+        """
+        steps = {name: self.instruments.get(name).quantity_step for name in state.holdings}
+        broken = [
+            name
+            for name, holding in state.holdings.items()
+            if not is_whole_lots(holding.quantity, steps[name])
+        ]
+        if not broken:
+            return state, ()
+        quotes = self.reader.at(opening.at).observations(
+            broken, self.config.timetable.execution.field
+        )
+        paid: list[FractionPaid] = []
+        for name in broken:
+            price = opening_price(quotes[name], opening.at, opening.session)
+            if price is None:
+                continue
+            held = state.quantity(name)
+            kept = round_down_to_lot(held, steps[name])
+            payment = FractionPaid(name, held - kept, price, opening.at)
+            state = state.fraction_paid(name, kept, payment.cash, opening.at)
+            paid.append(payment)
+        return state, tuple(paid)
+
+    @staticmethod
+    def _in_units_of(
+        market: PointInTimeReader, session_date: date, observation: Observation
+    ) -> float | None:
+        """Return an observed price in the units the instrument trades in on a session.
+
+        Parameters
+        ----------
+        market : PointInTimeReader
+            The reader of the instant the price is used at: only a split known
+            then is counted.
+        session_date : date
+            The session the price is used on.
+        observation : Observation
+            The price, and the session it describes.
+
+        Returns
+        -------
+        float | None
+            The price divided by the ratio of every split between the two
+            sessions; ``None`` when there is no price.
+        """
+        price, seen_on = observation.value, observation.observation_date
+        if price is None or seen_on is None or seen_on >= session_date:
+            return price
+        actions = market.corporate_actions(observation.instrument_id)
+        for kind, ex_date, value in zip(
+            actions["action_type"], actions["ex_date"], actions["value"], strict=True
+        ):
+            if ActionType(kind) is ActionType.SPLIT and seen_on < ex_date <= session_date:
+                price = price / float(value)
+        return price
 
     def _execute(
         self,
@@ -449,6 +627,11 @@ class BacktestEngine:
         sold. A decision to keep the positions is carried out too, as an
         execution with nothing to do: the record says the decision was acted
         on, and that acting on it sent no order.
+
+        Quantities fixed at the decision are fixed in the units of that
+        evening. If the instrument - held or not - splits before this open,
+        its close is divided by the ratio, as a pending order is restated: the
+        amount to invest is the one that was decided.
         """
         market = self.reader.at(at)
         wanted = sorted(set(decision.accepted_weights) | set(state.holdings))
@@ -459,9 +642,9 @@ class BacktestEngine:
             # account fixes overnight are fixed on what it knew overnight.
             observed = self.reader.at(decision.as_of).observations(wanted, BarField.CLOSE)
             decision_closes = {
-                name: float(observation.value)
+                name: close
                 for name, observation in observed.items()
-                if observation.value is not None
+                if (close := self._in_units_of(market, session_date, observation)) is not None
             }
         return self.execution.rebalance(
             state,
@@ -480,12 +663,23 @@ class BacktestEngine:
         )
 
     def _value(
-        self, state: PortfolioState, at: datetime, last_known: Mapping[str, float]
+        self, state: PortfolioState, closing: _Checkpoint, last_known: Mapping[str, float]
     ) -> ValuationResult:
-        """Mark the book at the closing prices knowable at the valuation instant."""
+        """Mark the book at the closing prices knowable at the valuation instant.
+
+        A stale close from before a split is restated in the units now held.
+        """
         held = sorted(state.holdings)
-        observations = self.reader.at(at).observations(held, BarField.CLOSE) if held else {}
-        return value_state(state, observations, last_known, at)
+        if not held:
+            return value_state(state, {}, last_known, closing.at)
+        market = self.reader.at(closing.at)
+        observations = {
+            name: replace(
+                observation, value=self._in_units_of(market, closing.session, observation)
+            )
+            for name, observation in market.observations(held, BarField.CLOSE).items()
+        }
+        return value_state(state, observations, last_known, closing.at)
 
     def _decide(
         self,
@@ -658,6 +852,29 @@ class BacktestEngine:
                     break
                 names.update(resolved)
         return names
+
+
+def _unsupported(
+    instrument_id: str, kind: ActionType, ex_date: date, value: float
+) -> UnsupportedCorporateAction:
+    """Return the error for an action this version does not book."""
+    return UnsupportedCorporateAction(
+        f"{instrument_id} is held and goes ex on a {kind.value} of {value} on {ex_date}. This "
+        "version books a split and no other corporate action - a dividend would never reach "
+        "the cash and what a spin-off distributes is unknown - so the run stops rather than "
+        "report a loss that did not happen."
+    )
+
+
+def _learnt_late(
+    instrument_id: str, kind: ActionType, ex_date: date, value: float, at: datetime
+) -> UnsupportedCorporateAction:
+    """Return the error for a split learnt after the first price it affects."""
+    return UnsupportedCorporateAction(
+        f"{instrument_id} is held and its {kind.value} of {value} on {ex_date} is only known "
+        f"at {at.isoformat()}, after an execution or a valuation in the new units. A split is "
+        "booked before the orders of its ex-date or not at all, so the run stops."
+    )
 
 
 def _canonical(item: Signal | SignalRequest, session_date: date) -> Signal | SignalRequest:

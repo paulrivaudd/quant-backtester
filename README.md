@@ -684,11 +684,12 @@ state of the code: the commit and whether the tree had uncommitted changes, as
 `git_source_state` found them when the script that ran it asked. The library
 never shells out to git on its own.
 
-What this version does not model is refused rather than approximated. A split
-or a dividend on a position the book holds stops the run: the funds traded here
-accumulate and have not split, and a position halving overnight, or a dividend
-that never reached the cash, would be worse than a run that says it cannot
-continue. Execution is the next open and nothing else; the book is long-only
+A split of a position the book holds multiplies its shares before the orders of
+the day, and the fraction of a share it leaves is paid in cash at the first
+opening price. What this version does not model is refused rather than
+approximated: a dividend on a held position stops the run, because one that
+never reached the cash would be worse than a run that says it cannot continue.
+The funds traded here accumulate. Execution is the next open and nothing else; the book is long-only
 and kept in one currency.
 
 </details>
