@@ -81,8 +81,9 @@ accumulating and the rates distribute nothing.
     the ones Euronext published, over about two years, and writes nothing.
     Checked on 2026-12-30 on LQQ, split 1:200 on 2026-07-09.
 - Euronext: the export is asked with `adjusted=N`. Left empty, as it was until
-  2026-12-30, the parameter returns prices divided for the splits: every session
-  before one would have contradicted Yahoo's raw price and been served as a hole.
+  2026-12-30, the parameter returns prices divided for the splits: a session of before a
+  split, first fetched after it, would have contradicted Yahoo's raw price and
+  been served as a hole.
 - The validator refuses (`ERROR`):
   - a duplicate action on the same day;
   - **a split and a distribution on the same ex-date** (`SPLIT_WITH_DISTRIBUTION`,
