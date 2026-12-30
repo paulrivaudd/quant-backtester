@@ -122,6 +122,21 @@ actions on held positions (today a split or a dividend on a held line stops
 the run), and a universe whose history is point-in-time, dead names included.
 A larger universe does not compensate for events booked wrongly.
 
+**Amended on 2026-12-30, for splits.** The paragraph above is the rule as it
+was written, and is kept: until this date, a split on a held line stopped the
+run. From this date:
+
+- a split multiplies the quantity held by its ratio and divides the average
+  cost by it, before the orders of the ex-date; the fraction of a share it
+  leaves is paid in cash at the first opening price printed from the ex-date
+  on, at no cost;
+- a dividend or a spin-off on a held line still stops the run.
+
+The rule is fixed while no fund held by a study or by a paper plan has split,
+so it was not chosen on its effect on a result. It is not retroactive: the
+studies finished before this date stay under the old rule, and are not run
+again for it. The detail is in `docs/CORPORATE_ACTIONS.md`, section 3.
+
 ## 6. Models estimated inside a study (SA11, SA12, SA13)
 
 Written on 2026-10-10, before the first run of SA12 and SA13.
