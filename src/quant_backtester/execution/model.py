@@ -589,7 +589,7 @@ class ExecutionModel:
         """
         prices: dict[str, float] = {}
         for instrument_id in state.holdings:
-            price = _opening_price(quotes[instrument_id], at, session)
+            price = opening_price(quotes[instrument_id], at, session)
             if price is not None:
                 prices[instrument_id] = price
                 continue
@@ -678,7 +678,7 @@ class ExecutionModel:
                 refusal = ExecutionRejectReason.INVALID_QUANTITY
             else:
                 quote = quotes[instrument_id]
-                price = _opening_price(quote, at, session)
+                price = opening_price(quote, at, session)
                 if price is None:
                     refusal = (
                         ExecutionRejectReason.NO_EXECUTION_PRICE
@@ -934,7 +934,7 @@ def _units_to_sell(value: float, price: float, held: float, step: float | None) 
     return min(lots * step, held) if lots > 0 else 0.0
 
 
-def _opening_price(quote: Observation, at: datetime, session: date) -> float | None:
+def opening_price(quote: Observation, at: datetime, session: date) -> float | None:
     """Return the opening price of ``session`` an observation carries, or ``None``.
 
     Parameters

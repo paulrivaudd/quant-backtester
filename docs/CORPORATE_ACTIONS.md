@@ -1,6 +1,6 @@
 # Corporate actions
 
-State on 2026-09-27. This document says what the project does with a corporate
+State on 2026-12-30. This document says what the project does with a corporate
 action at each layer, and above all what it **does not do yet**. The
 architecture is in [ARCHITECTURE.md](ARCHITECTURE.md), the formulas in
 [FORMULAS.md](FORMULAS.md).
@@ -94,17 +94,53 @@ window crosses a corporate action measures the corporate action.
 
 ### `backtest`: the book
 
-**The engine books no corporate action on a held position.** Before each open,
-`BacktestEngine._require_no_corporate_action` checks whether a held position
-crosses an ex-date since the previous session. If it does, the run stops with
-`UnsupportedCorporateAction`, **even if the strategy was about to sell at that
-open**, because the sale would take place after the event. Without this stop, a
-split would read as a price collapse, and a dividend would never reach the
-cash.
+**A split of a held position is booked; any other corporate action on one stops
+the run.** Before the orders of each session, `BacktestEngine._book_splits`
+looks at the actions that took effect since the previous valuation.
 
-It is an explicit stop, not a handling of the event. Today no tradable
-instrument distributes: both ETFs are accumulating, and neither has a split.
-The stop has therefore never happened on the README's runs.
+A split of ratio `r`:
+
+- multiplies the quantity by `r` and divides the average cost by `r`. No cash
+  moves, no order is sent, no cost is charged;
+- **what is left below a whole lot is paid in cash at the first opening price
+  printed from the ex-date on**, before that session's orders, with no
+  commission, spread or slippage (user decision of 2026-12-30). The same amount
+  enters the net and the gross book. If the open of the ex-date is missing, the
+  fraction stays in the book, valued with the rest, and the line is not traded
+  (`INVALID_QUANTITY`) until an open prints. An instrument without a
+  `quantity_step` has no fraction to pay;
+- restates in the new units every older price the run still needs: the last
+  known price, a stale close at the valuation, and the decision closes that
+  `Sizing.AT_DECISION` fixes quantities on. That last one also applies to a
+  fund about to be bought: the amount invested is the one that was decided.
+
+The `BacktestRecord` keeps both events (`splits`, `fractions_paid`), the
+contribution by instrument counts the fraction paid, and a paper log writes
+them under `corporate_actions` on the session concerned, and on no other.
+
+This is a convention, not what a broker does: a real account receives its
+fraction days later, at a price set by the issuer or the intermediary, and
+sometimes with a fee.
+
+The run stops with `UnsupportedCorporateAction`:
+
+- on a dividend, ordinary or special, or a spin-off, **even if the strategy was
+  about to sell at that open**, because the sale would take place after the
+  event;
+- on a split and a distribution in the same interval (decision D2 on one day);
+- on a split learnt after the first price it affects: after the session's
+  orders (a venue that opens later than the run's execution instant), or on a
+  later session. The book was then valued, or traded, in the wrong units.
+  Before 2026-12-30, an action learnt between the execution and the valuation
+  passed unseen.
+
+No published run is concerned: the funds traded are accumulating and none has
+split.
+
+**In the paper run, this is not enough.** `YahooSource` refuses a fund as soon
+as Yahoo reports a split of it (see above), so the store receives neither the
+bars nor the split, and the sessions wait, unlogged. Nothing wrong is written,
+but the run does not go on until the source can give raw prices back.
 
 ### `backtest` and `analytics`: the benchmark
 
@@ -122,13 +158,14 @@ fractions of shares:
 
 ## 4. What is not handled
 
-- The accounting of a corporate action on a held position: the run stops (see
-  §3).
+- The accounting of a dividend or a spin-off on a held position: the run stops
+  (see §3).
+- Yahoo bars of a fund that split: refused at the source (see §3).
 - The receivable between the ex-date and the payment, and the payment delay.
 - Taxation: withholding tax, the PEA regime.
 - The delivery of a spin-off's shares, the exchange of a merger, the exercise
   or sale of a preferential subscription right.
-- Split fractions: fractions of a share to be settled in cash.
+- The delay and the actual price at which a broker settles split fractions.
 - The redemption at delisting. A delisted security stops the run
   (`UnvaluablePosition`) and the benchmark, without an invented liquidation
   price.
@@ -140,18 +177,18 @@ fractions of shares:
 
 ## 5. To extend it (batch G, C05 of the archive audit 9)
 
-The extension waits for three **user decisions**: the payment delay of a
-dividend, the treatment of withholding tax in a PEA and the settlement of split
-fractions. Once those decisions are taken, the method is as follows:
+Splits are done (2026-12-30). Dividends wait for two **user decisions**: the
+payment delay and the treatment of withholding tax in a PEA. The method:
 
 1. a typed and dated event per corporate action, with its units before and
    after;
 2. the book updates the quantities and the average cost at the open of the
-   ex-date;
+   ex-date (done for splits);
 3. a dividend becomes a **receivable** on the ex-date, then cash on payment.
    Both movements are recorded in the `BacktestRecord`;
 4. a **wealth conservation** test with no market move: 10 shares at 100 before
-   a 2:1 split become 20 shares at 50, that is 1,000 in both cases;
+   a 2:1 split become 20 shares at 50, that is 1,000 in both cases (done,
+   `tests/backtest/test_splits.py`);
 5. the same test for a dividend: the book's wealth on the ex-date, receivable
    included, does not change when the price falls by the amount.
 

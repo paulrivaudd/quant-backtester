@@ -13,10 +13,19 @@ known and never cached here.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from typing import Final
 
 from quant_backtester.numbers import require_finite_non_negative, require_finite_positive
 from quant_backtester.signals.types import require_identifier
+
+SPLIT_DUST: Final[float] = 1e-12
+"""Relative distance to a whole number below which a split quantity is that number.
+
+A ratio of one third is not a floating-point number: 294 shares through a
+1-for-3 reverse split must be 98, not 97.99999999999999.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,3 +144,32 @@ class Holding:
                 "leave a short position, which nothing here finances"
             )
         return Holding(self.instrument_id, self.quantity - quantity, self.average_cost)
+
+    def split(self, ratio: float) -> Holding:
+        """Return the position after a split of the instrument.
+
+        Parameters
+        ----------
+        ratio : float
+            New units per old one: 2.0 for a 2-for-1, 0.125 for a 1-for-8
+            reverse split.
+
+        Returns
+        -------
+        Holding
+            The quantity multiplied by the ratio and the average cost divided
+            by it, so that what the position cost is unchanged. The quantity
+            may hold a fraction of a lot.
+
+        Raises
+        ------
+        ValueError
+            If the ratio is not a finite positive number.
+        """
+        require_finite_positive(ratio, "ratio")
+        quantity = self.quantity * ratio
+        whole = float(round(quantity))
+        if math.isclose(quantity, whole, rel_tol=SPLIT_DUST):
+            quantity = whole
+        cost = None if self.average_cost is None else self.average_cost / ratio
+        return Holding(self.instrument_id, quantity, cost)

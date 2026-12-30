@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### A split of a held position is booked instead of stopping the run (2026-12-30)
+- **The quantity is multiplied by the ratio and the average cost divided by
+  it**, before the orders of the ex-date. What is left below a whole lot is
+  paid in cash at the first opening price printed from then on, at no cost.
+  `BacktestRecord.splits` and `fractions_paid` keep both, and the contribution
+  by instrument counts the cash.
+- **Prices of before the split are restated** where the run still needs them:
+  the last known price, a stale close at the valuation, and the decision closes
+  of `Sizing.AT_DECISION`. A fund that split between the decision and its first
+  purchase was bought for the wrong amount.
+- **An action learnt after the session's orders now stops the run.** A dividend
+  or a split of a venue opening later than the execution instant passed unseen.
+  A dividend or a spin-off on a held position stops the run as before.
+- **Paper logs**: a session with a split carries a `corporate_actions` key.
+  Every other line keeps its exact form, and no contract id changes.
+- No published run is concerned: none held a fund that split. `YahooSource`
+  still refuses such a fund, so a store that follows Yahoo stops at a split.
+
 ### The archive replay is a library module (2026-11-15)
 - `research/archive_replay.py` holds `record_month`, `checked_bytes` and
   `replay_french`, which lived in `scripts/SA16_run_long_history.py` and

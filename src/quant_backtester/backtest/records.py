@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from types import MappingProxyType
 
+from quant_backtester.backtest.corporate_actions import FractionPaid, SplitBooked
 from quant_backtester.execution.fills import ExecutionReject, Fill
 from quant_backtester.execution.orders import Order
 from quant_backtester.numbers import require_finite_non_negative, require_finite_positive
@@ -91,14 +92,21 @@ class BacktestRecord:
     decision : PortfolioDecision | None
         What the strategy asked for and what the portfolio allowed, on a
         decision session.
+    splits : tuple[SplitBooked, ...]
+        Splits applied to held positions before this session's orders.
+    fractions_paid : tuple[FractionPaid, ...]
+        Fractions of a lot left by a split and paid in cash at this session's
+        open, before its orders. The cash is in both books: no cost is charged
+        on it.
 
     Raises
     ------
     ValueError
         If an instant is naive, the cash is negative, a position has no
         valuation price, an estimate names a position not held, an execution
-        or a decision is half described, or a fill is dated at another instant
-        than the execution it belongs to.
+        or a decision is half described, a fill is dated at another instant
+        than the execution it belongs to, or a corporate action is booked after
+        the valuation.
     """
 
     session_date: date
@@ -116,6 +124,8 @@ class BacktestRecord:
     rejects: tuple[ExecutionReject, ...] = ()
     decision_time: datetime | None = None
     decision: PortfolioDecision | None = None
+    splits: tuple[SplitBooked, ...] = ()
+    fractions_paid: tuple[FractionPaid, ...] = ()
 
     def __post_init__(self) -> None:
         """Check the record describes one coherent session, then freeze it."""
@@ -149,6 +159,12 @@ class BacktestRecord:
                     f"a fill of {fill.instrument_id} at {fill.executed_at} is recorded with the "
                     f"execution at {self.execution_time}"
                 )
+        for booked in (*self.splits, *self.fractions_paid):
+            if booked.at > self.valuation_time:
+                raise ValueError(
+                    f"a corporate action of {booked.instrument_id} booked at {booked.at} is "
+                    f"recorded with a book valued at {self.valuation_time}, before it"
+                )
         if (self.decision_time is None) != (self.decision is None):
             raise ValueError("a decision names both its instant and what was decided")
         if self.decision is not None and self.decision.as_of != self.decision_time:
@@ -162,6 +178,8 @@ class BacktestRecord:
         object.__setattr__(self, "orders", tuple(self.orders))
         object.__setattr__(self, "fills", tuple(self.fills))
         object.__setattr__(self, "rejects", tuple(self.rejects))
+        object.__setattr__(self, "splits", tuple(self.splits))
+        object.__setattr__(self, "fractions_paid", tuple(self.fractions_paid))
 
     # -- the decision -------------------------------------------------------
 
