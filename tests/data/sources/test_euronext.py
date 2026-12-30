@@ -19,8 +19,10 @@ from quant_backtester.data.instruments import AssetType, DataType, Instrument
 from quant_backtester.data.sources.base import (
     ProviderRangeUnavailable,
     ProviderResponseError,
+    http_get_text,
 )
 from quant_backtester.data.sources.euronext import (
+    EURONEXT_DOWNLOAD_URL,
     EURONEXT_WINDOW,
     EuronextSource,
     parse_euronext_csv,
@@ -396,3 +398,17 @@ def test_available_from_declares_the_rolling_window(
 ) -> None:
     """Declared so an ordinary request is cut to it instead of failing on it."""
     assert source.available_from(cw8) == RETRIEVED_AT.date() - EURONEXT_WINDOW
+
+
+@pytest.mark.network
+def test_download_live_what_the_export_does_to_a_split() -> None:
+    """LQQ split 1:200 on 2026-07-09: one row per value of the ``adjusted`` parameter."""
+    served = {}
+    for adjusted in ("", "N", "Y"):
+        text = http_get_text(
+            f"{EURONEXT_DOWNLOAD_URL}/FR0010342592-XPAR?format=csv&decimal_separator=."
+            f"&date_form=d/m/Y&op=&adjusted={adjusted}&base100="
+            "&startdate=2026-07-07&enddate=2026-07-10"
+        )
+        served[adjusted] = text.splitlines()[3:]
+    assert served == {}
