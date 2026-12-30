@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Yahoo bars of a fund that split are rebuilt instead of refused (2026-12-30)
+- **`YahooSource.download` no longer refuses** an ETF or a stock with a split.
+  The frame is archived as served; `request["splits"]` keeps every split Yahoo
+  reports and the closes it serves around each ex-date after the start of the
+  range. `split_check` then reads `"splits reported"`.
+- **`YahooNormalizer` gives back the traded prices**: a price is multiplied by
+  the ratios of the splits after its session and rounded to float32, a volume
+  divided by them and rounded to a share. `rebuild_clean` replays the same
+  values, since the splits are in the archive.
+- **It refuses the bars when nothing shows that Yahoo restated them**: a jump
+  across the ex-date, an ex-date not traded yet, or a ratio too small to
+  verify. An update then stores nothing and catches up later.
+- A split Yahoo does not report is still not detected
+  (`docs/CORPORATE_ACTIONS.md`, section 3).
+- `scripts/check_yahoo_splits.py` compares the rebuilt closes of a real fund
+  with Euronext's. It writes nothing.
+- **`EuronextSource` asks for raw prices** (`adjusted=N`). The parameter was
+  sent empty, which returns prices divided for the splits; the module said it
+  changed nothing, checked on a dividend only. A session of before
+  a split, first fetched after it, would have been marked `CONFLICT` and served
+  as a hole. A fund that never split gets the same prices.
+- An archive made before this change holds no split and gives the same bars, bit
+  for bit. No stored series and no published result changes.
+
 ### A split of a held position is booked instead of stopping the run (2026-12-30)
 - **The quantity is multiplied by the ratio and the average cost divided by
   it**, before the orders of the ex-date. What is left below a whole lot is
@@ -17,8 +41,7 @@
   A dividend or a spin-off on a held position stops the run as before.
 - **Paper logs**: a session with a split carries a `corporate_actions` key.
   Every other line keeps its exact form, and no contract id changes.
-- No published run is concerned: none held a fund that split. `YahooSource`
-  still refuses such a fund, so a store that follows Yahoo stops at a split.
+- No published run is concerned: none held a fund that split.
 
 ### The archive replay is a library module (2026-11-15)
 - `research/archive_replay.py` holds `record_month`, `checked_bytes` and

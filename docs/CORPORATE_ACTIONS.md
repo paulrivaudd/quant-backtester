@@ -56,11 +56,34 @@ accumulating and the rates distribute nothing.
 ### `data`: ingestion and checks
 
 - Yahoo: splits and dividends are downloaded separately and stored in their own
-  table. `YahooSource.download` **refuses a stock or an ETF for which Yahoo
-  reports a split**, even outside the requested period. With
-  `auto_adjust=False`, Yahoo still adjusts prices before a split. The raw series
-  is therefore not raw, and cannot be used. This protection can block an asset
-  that the provider does carry.
+  table. Even with `auto_adjust=False`, Yahoo divides every price before a split
+  by its ratio and multiplies the volume. The frame is archived as served, with
+  the splits Yahoo reports at that moment beside it, and the normalizer undoes
+  the division: price times the ratios of all later splits, volume divided by
+  them. A session keeps the prices it traded at, whichever side of the split it
+  was fetched on.
+  - A rebuilt price is a float32, as Yahoo serves them. With a ratio that is not
+    a power of two it may be the float32 next to the stored one: an update of
+    the days around a split then reports a few `VALUE_REVISED` warnings of a
+    relative 1.2e-7, and the stored values win as always.
+  - The volume before a **reverse** split is only approximate: Yahoo has already
+    rounded the reduced one.
+  - The bars are **refused** when nothing shows that Yahoo restated them: its
+    closes on both sides of the ex-date must be continuous. That covers a split
+    listed before the prices are restated, an ex-date that has not traded yet,
+    and a ratio between 1/1.2 and 1.2, too small to tell from an ordinary move.
+    An update then stores nothing and catches up once Yahoo is consistent.
+  - **A split Yahoo never reports is not detected.** If Yahoo restates the past
+    without a word, the overlap of the next update shows it (`SERIES_REBASED`)
+    and nothing is stored. If it does neither, the fall enters the store as a
+    price move, with an `EXTREME_MOVE` warning only.
+  - `scripts/check_yahoo_splits.py` compares the rebuilt closes of a fund with
+    the ones Euronext published, over about two years, and writes nothing.
+    Checked on 2026-12-30 on LQQ, split 1:200 on 2026-07-09.
+- Euronext: the export is asked with `adjusted=N`. Left empty, as it was until
+  2026-12-30, the parameter returns prices divided for the splits: a session of before a
+  split, first fetched after it, would have contradicted Yahoo's raw price and
+  been served as a hole.
 - The validator refuses (`ERROR`):
   - a duplicate action on the same day;
   - **a split and a distribution on the same ex-date** (`SPLIT_WITH_DISTRIBUTION`,
@@ -137,10 +160,11 @@ The run stops with `UnsupportedCorporateAction`:
 No published run is concerned: the funds traded are accumulating and none has
 split.
 
-**In the paper run, this is not enough.** `YahooSource` refuses a fund as soon
-as Yahoo reports a split of it (see above), so the store receives neither the
-bars nor the split, and the sessions wait, unlogged. Nothing wrong is written,
-but the run does not go on until the source can give raw prices back.
+**In the paper run**, the store follows Yahoo, whose bars are rebuilt across a
+split (see above). While Yahoo is not consistent about it, the sessions wait,
+unlogged, and are caught up afterwards. A split Yahoo never reports is the case
+to watch: the book would then value the position at the split price with the old
+quantity.
 
 ### `backtest` and `analytics`: the benchmark
 
@@ -160,7 +184,7 @@ fractions of shares:
 
 - The accounting of a dividend or a spin-off on a held position: the run stops
   (see §3).
-- Yahoo bars of a fund that split: refused at the source (see §3).
+- A split Yahoo does not report (see §3).
 - The receivable between the ex-date and the payment, and the payment delay.
 - Taxation: withholding tax, the PEA regime.
 - The delivery of a spin-off's shares, the exchange of a merger, the exercise

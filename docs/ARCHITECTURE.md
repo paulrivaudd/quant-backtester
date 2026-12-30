@@ -598,6 +598,7 @@ restored on 2026-11-15 for SA16_it2.
 | `scripts/accept_revision.py` | prepare the TOML block of a revision to review; modifies no file | no |
 | `scripts/generate_calendars.py` | regenerate the calendars from `exchange_calendars` and check them | no |
 | `scripts/check_calendar_coverage.py` | fail when fewer than 90 days of calendar remain | no |
+| `scripts/check_yahoo_splits.py` | compare the closes rebuilt from Yahoo across a split with the ones Euronext published; writes no file | yes |
 | `scripts/run_etf_strategies_comparison.py` | the `SA` rules on the same dates and costs (`--start`, `--end`; `SA11` left out with the note "dependency missing" without the `stats` extra); `quality_details.csv` | no |
 | `scripts/SA13_run_signature_study.py` | the `SA13` study: monthly calibrations, controls C0 to C7, contributions, status of the hypothesis, costs ×2 (`OMP_NUM_THREADS=1`, extras `ml stats signatures`) | no |
 | `scripts/SA12_run_arima_garch_study.py` | the `SA12` study: controls D0/D1/D2, two-step forecasts, status of the hypothesis, costs ×2 (`OMP_NUM_THREADS=1`) | no |

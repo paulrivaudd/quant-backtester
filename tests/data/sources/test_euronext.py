@@ -135,7 +135,7 @@ def test_download_sends_both_dates_unshifted_and_asks_for_raw_csv(
         "decimal_separator": ["."],
         "date_form": ["d/m/Y"],
         "op": [""],
-        "adjusted": [""],
+        "adjusted": ["N"],
         "base100": [""],
         "startdate": ["2024-12-27"],
         "enddate": ["2024-12-31"],
@@ -396,3 +396,18 @@ def test_available_from_declares_the_rolling_window(
 ) -> None:
     """Declared so an ordinary request is cut to it instead of failing on it."""
     assert source.available_from(cw8) == RETRIEVED_AT.date() - EURONEXT_WINDOW
+
+
+@pytest.mark.network
+def test_download_live_serves_the_prices_traded_before_a_split(cw8: Instrument) -> None:
+    """LQQ split 1:200 on 9 July 2026. Adjusted, the first close would be 9.409."""
+    source = EuronextSource()
+    lqq = replace(cw8, source_symbol="FR0010342592-XPAR", first_session=None)
+    before, ex_date = date(2026, 7, 8), date(2026, 7, 9)
+    if source.available_from(lqq) > before:
+        pytest.skip("the split has left Euronext's two-year window: take a more recent one")
+    frame = source.download(lqq, before, ex_date).frame
+    assert list(zip(frame["Date"], frame["Close"], frame["Number of Shares"], strict=True)) == [
+        ("09/07/2026", "9.875", "602123"),
+        ("08/07/2026", "1881.80", "2967"),
+    ]

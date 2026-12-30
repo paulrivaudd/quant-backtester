@@ -22,6 +22,7 @@ from datetime import UTC, date, datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 
@@ -667,10 +668,160 @@ def _vintages_frame(
     return pd.DataFrame(columns, columns=list(VINTAGES_SCHEMA.names)), rejected
 
 
+SMALLEST_VERIFIABLE_SPLIT = 1.2
+"""Smallest ratio, or inverse ratio, whose restatement one session can show.
+
+Below it, an ordinary daily move is as large as the jump of a history Yahoo did
+not restate, so nothing tells the two apart and the bars are refused.
+"""
+
+LARGEST_CONTINUOUS_MOVE = 1.5
+"""Largest move, up or down, two restated closes around an ex-date may show."""
+
+
+@dataclass(frozen=True, slots=True)
+class _YahooSplit:
+    """One split as ``YahooSource.download`` records it beside the bars."""
+
+    ex_date: date
+    ratio: float
+    close_before: float | None
+    close_after: float | None
+
+
+def _yahoo_splits(instrument: Instrument, download: RawDownload) -> list[_YahooSplit]:
+    """Return the splits recorded beside a Yahoo bars download.
+
+    Parameters
+    ----------
+    instrument : Instrument
+        Instrument the download belongs to, for the error messages.
+    download : RawDownload
+        Raw Yahoo bars. An archive with no ``splits`` was made when none was
+        reported, or for an instrument that cannot split.
+
+    Returns
+    -------
+    list[_YahooSplit]
+        Every split Yahoo reported when the bars were fetched.
+
+    Raises
+    ------
+    ValueError
+        If an entry is not what the adapter writes.
+    """
+    recorded = download.request.get("splits", [])
+    if not isinstance(recorded, list):
+        raise ValueError(f"Yahoo splits of {instrument.id} are not a list: {recorded!r}")
+    splits: list[_YahooSplit] = []
+    for entry in recorded:
+        what = f"Yahoo split of {instrument.id} in fetch {download.fetch_id}"
+        try:
+            split = _YahooSplit(
+                ex_date=_iso_date(entry["ex_date"], what),
+                ratio=float(entry["ratio"]),
+                close_before=entry["close_before"],
+                close_after=entry["close_after"],
+            )
+        except (KeyError, TypeError) as error:
+            raise ValueError(f"{what} is unreadable: {entry!r}") from error
+        if not (math.isfinite(split.ratio) and split.ratio > 0):
+            raise ValueError(f"{what} has ratio {split.ratio}")
+        splits.append(split)
+    return splits
+
+
+def _require_restated(instrument: Instrument, split: _YahooSplit) -> None:
+    """Refuse bars Yahoo may not have restated for a split it reports.
+
+    Parameters
+    ----------
+    instrument : Instrument
+        Instrument concerned, for the error messages.
+    split : _YahooSplit
+        A split after at least one of the bars.
+
+    Raises
+    ------
+    ValueError
+        If the split is too small to be verified, a close is missing on one
+        side of the ex-date, or the two closes are not continuous.
+
+    Notes
+    -----
+    A restated history is continuous across the ex-date, up to the move of one
+    session. One that is not restated jumps by ``1 / ratio``. The bars are
+    accepted only if the move is nearer to none than to that jump, and within
+    :data:`LARGEST_CONTINUOUS_MOVE`. A genuine move beyond it on an ex-date
+    blocks the instrument until someone looks: that is the intended side to
+    err on.
+    """
+    what = f"Yahoo reports a split of {instrument.id} on {split.ex_date}, ratio {split.ratio:g}"
+    size = abs(math.log(split.ratio))
+    if size < math.log(SMALLEST_VERIFIABLE_SPLIT):
+        raise ValueError(
+            f"{what}: too small to verify that its earlier bars are restated, so their "
+            "raw prices cannot be rebuilt"
+        )
+    if split.close_before is None or split.close_after is None:
+        raise ValueError(
+            f"{what}, and serves no close on both sides of it: nothing shows that its earlier "
+            "bars are restated. If the ex-date has not traded yet, fetch again once it has"
+        )
+    move = split.close_after / split.close_before
+    if abs(math.log(move)) >= min(size / 2, math.log(LARGEST_CONTINUOUS_MOVE)):
+        raise ValueError(
+            f"{what}, and its closes go from {split.close_before:g} to {split.close_after:g} "
+            "across it: its earlier bars are not restated for this split, or not only for it, "
+            "and their raw prices cannot be rebuilt"
+        )
+
+
+def _rebuild_raw_values(
+    values: Mapping[str, list[float]], factors: Sequence[float]
+) -> dict[str, list[float]]:
+    """Undo Yahoo's split restatement of bars.
+
+    Parameters
+    ----------
+    values : Mapping[str, list[float]]
+        Every field of :data:`BAR_VALUE_FIELDS`, as served.
+    factors : Sequence[float]
+        Per row, the product of the ratios of the splits after its session.
+
+    Returns
+    -------
+    dict[str, list[float]]
+        Prices multiplied by the factor and volumes divided by it. A row whose
+        factor is ``1`` is returned bit for bit.
+
+    Notes
+    -----
+    Yahoo serves float32 prices, so a rebuilt price is rounded to float32: it
+    is then the price Yahoo served before the split, or its float32 neighbour
+    (a relative gap of at most 1.2e-7) when the ratio is not a power of two.
+    The volume is rounded to a whole share. That is exact for a split and a
+    loss for a reverse split, whose restated volume Yahoo already rounded.
+    """
+    rebuilt: dict[str, list[float]] = {}
+    for field, column in values.items():
+        rebuilt[field] = [
+            value
+            if factor == 1.0
+            else float(np.rint(value / factor) if field == "volume" else np.float32(value * factor))
+            for value, factor in zip(column, factors, strict=True)
+        ]
+    return rebuilt
+
+
 def _normalize_yahoo_bars(
     instrument: Instrument, download: RawDownload, calendar: TradingCalendar
 ) -> tuple[pd.DataFrame, RejectedRows]:
     """Turn a raw Yahoo ``history`` frame into rows of ``BARS_SCHEMA``.
+
+    Yahoo divides every price before a split by its ratio. The splits recorded
+    with the download undo it (see :func:`_rebuild_raw_values`), so a session
+    keeps the prices it traded at whichever side of a split it was fetched on.
 
     Parameters
     ----------
@@ -691,7 +842,8 @@ def _normalize_yahoo_bars(
     ------
     ValueError
         If a bar column is missing, the index is unusable, a session appears
-        twice, or a row falls on a day the venue was closed.
+        twice, a row falls on a day the venue was closed, or a split follows a
+        row and nothing shows that Yahoo restated it (:func:`_require_restated`).
     CalendarCoverageError
         If a row falls outside the period the calendar covers.
     """
@@ -707,6 +859,16 @@ def _normalize_yahoo_bars(
         field: raw[column].to_numpy(dtype="float64").tolist()
         for column, field in YAHOO_BAR_COLUMNS.items()
     }
+    first = min(session_dates)
+    splits = [split for split in _yahoo_splits(instrument, download) if split.ex_date > first]
+    for split in splits:
+        _require_restated(instrument, split)
+    if splits:
+        factors = [
+            math.prod(split.ratio for split in splits if split.ex_date > day)
+            for day in session_dates
+        ]
+        values = _rebuild_raw_values(values, factors)
     return bars_frame(instrument, download, calendar, session_dates, values)
 
 
