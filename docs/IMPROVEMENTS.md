@@ -35,7 +35,7 @@ reproducibility, **P3** is a matter of comfort or tooling.
 
 | # | Priority | Problem | What it would take |
 |---|---|---|---|
-| 1.1 | P1, before widening the universe | A dividend on a held line stops the run. A split is booked since 2026-12-30, but `YahooSource` still refuses a fund that split, so a followed store stops receiving it. A split-sized move that no action explains is refused since 2026-12-30. | Entitlement accounting: a receivable on the ex-date, settlement on payment, declared withholding tax. For splits: raw prices rebuilt from Yahoo's, checked against a real split. |
+| 1.1 | P1, before widening the universe | A dividend on a held line stops the run. A split is booked, Yahoo's raw prices are rebuilt across it, and a split-sized move that no action explains is refused, since 2026-12-30; a split Yahoo never reports then blocks its fund. | Entitlement accounting: a receivable on the ex-date, settlement on payment, declared withholding tax. For splits: a reviewed way to declare one the provider does not report. |
 | 1.2 | P1, before widening the universe | A delisting of a held line stops the run. | A policy declared case by case: buyout, last tradable price, recovery value. |
 | 1.4 | P2 | No cap on participation in volume, and a single spread for every instrument. | A cap computed on a **past** volume (the day's volume is not known at the open), and a spread per instrument. |
 | 1.5 | P3 | Cash earns nothing. | A declared deposit convention if one is wanted: rate obtained, accrued days, availability. It stays distinct from the Sharpe's reference rate. |

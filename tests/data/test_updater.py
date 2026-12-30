@@ -53,13 +53,16 @@ from quant_backtester.data.schemas import (
     ActionType,
     CheckStatus,
 )
+from quant_backtester.data.sources import yahoo as yahoo_module
 from quant_backtester.data.sources.base import (
+    DataSource,
     ProviderRangeUnavailable,
     ProviderResponseError,
     ProviderUnavailable,
     RawDownload,
     make_fetch_id,
 )
+from quant_backtester.data.sources.yahoo import YahooSource
 from quant_backtester.data.updater import MarketDataUpdater, safe_end_date
 
 FIRST_TICK = datetime(2026, 3, 13, 21, 0, tzinfo=UTC)
@@ -430,7 +433,7 @@ def build_updater(
     repository: MarketDataRepository,
     instruments: InstrumentRegistry,
     calendars: CalendarRegistry,
-    sources: Mapping[str, FakeSource],
+    sources: Mapping[str, DataSource],
     clock: Clock,
     accepted: AcceptedRevisions | None = None,
     corrections: ActionCorrections | None = None,
@@ -831,6 +834,148 @@ def test_constant_factor_shift_triggers_a_full_refetch(
     # The new basis is on disk as evidence: the overlap fetch, then the full one.
     assert yahoo.calls[-1] == ("ETF_EU", MONDAY, FRIDAY)
     assert len(repository.list_raw_fetches("ETF_EU", "YAHOO")) == 6
+
+
+class SplittingYahoo:
+    """What Yahoo serves of a fund, on both sides of a 2-for-1 split on Friday.
+
+    Stands in for ``yfinance.Ticker`` under the real adapter and the real
+    normalizer: from the split to the clean layer, nothing is faked but the
+    provider's answers.
+    """
+
+    history_metadata: Mapping[str, str] = {"exchangeTimezoneName": "Europe/Paris"}
+
+    def __init__(self) -> None:
+        self.traded = {MONDAY: 100.0, TUESDAY: 101.0, WEDNESDAY: 102.0, THURSDAY: 103.0}
+        self.split_listed = False
+        self.restated = False
+
+    def split_happens(self, *, restated: bool) -> None:
+        """Trade Friday at the split price; restate the week before it or not yet."""
+        self.traded[FRIDAY] = 52.0
+        self.split_listed = True
+        self.restated = restated
+
+    def ticker(self, symbol: str) -> SplittingYahoo:
+        """Return itself: one fund, one ticker."""
+        return self
+
+    @property
+    def actions(self) -> pd.DataFrame:
+        """Return the actions feed, empty until the split is listed."""
+        if not self.split_listed:
+            return pd.DataFrame()
+        index = pd.DatetimeIndex([pd.Timestamp(FRIDAY, tz="Europe/Paris")], name="Date")
+        return pd.DataFrame({"Stock Splits": [2.0]}, index=index)
+
+    def history(self, *, start: date, end: date, **_: object) -> pd.DataFrame:
+        """Return the daily bars of ``[start, end[`` as Yahoo serves them now."""
+        days = [day for day in self.traded if start <= day < end]
+        prices, volumes = [], []
+        for day in days:
+            divided = self.restated and day < FRIDAY
+            prices.append(self.traded[day] / 2 if divided else self.traded[day])
+            volumes.append(2_000.0 if divided else 1_000.0)
+        index = pd.DatetimeIndex([pd.Timestamp(day, tz="Europe/Paris") for day in days])
+        columns = {column: prices for column in ("Open", "High", "Low", "Close", "Adj Close")}
+        return pd.DataFrame({**columns, "Volume": volumes}, index=index)
+
+
+@pytest.fixture
+def splitting_yahoo(monkeypatch: pytest.MonkeyPatch) -> SplittingYahoo:
+    """Put a fund about to split behind the real Yahoo adapter."""
+    provider = SplittingYahoo()
+    monkeypatch.setattr(yahoo_module.yfinance, "Ticker", provider.ticker)
+    return provider
+
+
+def yahoo_updater(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    clock: Clock,
+) -> MarketDataUpdater:
+    """Return an updater over the production Yahoo adapter and normalizer."""
+    return build_updater(
+        repository,
+        instruments,
+        calendars,
+        {"YAHOO": YahooSource(clock=clock)},
+        clock,
+        normalizers={"YAHOO": YahooNormalizer()},
+    )
+
+
+def test_a_fund_that_splits_goes_on_being_updated(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    clock: Clock,
+    splitting_yahoo: SplittingYahoo,
+) -> None:
+    """The bars of before the split are recognised, the new one and the split are added."""
+    updater = yahoo_updater(repository, instruments, calendars, clock)
+    assert updater.download("ETF_EU", MONDAY, THURSDAY).valid
+    before = repository.load_bars("ETF_EU")
+
+    splitting_yahoo.split_happens(restated=True)
+    report = updater.update("ETF_EU")
+
+    assert report.valid
+    # Nothing was revised, though Yahoo rewrote every price of the overlap.
+    assert not {"VALUE_REVISED", "SERIES_REBASED"} & set(codes(report))
+    bars = repository.load_bars("ETF_EU")
+    pd.testing.assert_frame_equal(bars.head(4), before)
+    assert bars["close"].tolist() == [100.0, 101.0, 102.0, 103.0, 52.0]
+    assert bars["volume"].tolist() == [1_000.0] * 5
+    actions = repository.load_corporate_actions()
+    assert list(zip(actions["ex_date"], actions["action_type"], actions["value"], strict=True)) == [
+        (FRIDAY, "SPLIT", 2.0)
+    ]
+    # The splits are archived with the bars, so a replay rebuilds the same prices.
+    live = _clean_bytes(repository, "ETF_EU")
+    assert updater.rebuild_clean("ETF_EU").valid
+    assert _clean_bytes(repository, "ETF_EU") == live
+
+
+def test_a_history_first_fetched_after_the_split_is_the_one_fetched_before_it(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    clock: Clock,
+    splitting_yahoo: SplittingYahoo,
+) -> None:
+    splitting_yahoo.split_happens(restated=True)
+    updater = yahoo_updater(repository, instruments, calendars, clock)
+    assert updater.download("ETF_EU", MONDAY, FRIDAY).valid
+    assert repository.load_bars("ETF_EU")["close"].tolist() == [100.0, 101.0, 102.0, 103.0, 52.0]
+
+
+def test_a_split_yahoo_lists_before_restating_the_bars_waits(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    clock: Clock,
+    splitting_yahoo: SplittingYahoo,
+) -> None:
+    """Nothing is stored until Yahoo is consistent; then the update catches up."""
+    updater = yahoo_updater(repository, instruments, calendars, clock)
+    updater.download("ETF_EU", MONDAY, THURSDAY)
+    stored = _clean_bytes(repository, "ETF_EU")
+
+    splitting_yahoo.split_happens(restated=False)
+    with pytest.raises(ValueError, match="not restated"):
+        updater.update("ETF_EU")
+    assert _clean_bytes(repository, "ETF_EU") == stored
+
+    splitting_yahoo.restated = True
+    assert updater.update("ETF_EU").valid
+    assert repository.load_bars("ETF_EU")["close"].tolist() == [100.0, 101.0, 102.0, 103.0, 52.0]
+    # The refused fetch stays in raw/ as evidence and is not replayed.
+    live = _clean_bytes(repository, "ETF_EU")
+    assert "UNAPPLIED_FETCH_SKIPPED" in codes(updater.rebuild_clean("ETF_EU"))
+    assert _clean_bytes(repository, "ETF_EU") == live
 
 
 def test_a_single_changed_value_is_not_read_as_a_rebasing(

@@ -7,9 +7,16 @@ Provider quirks, all handled here and never leaked downstream:
   was downloaded.
 - Turning it off does **not** undo the split adjustment. Yahoo divides every
   price before a split by its ratio and multiplies the volume (AAPL closed at
-  499.23 on 28 August 2020; Yahoo serves 124.81). OHLCV is raw only for an
-  instrument that never split, so ``download`` refuses an ETF or equity for
-  which Yahoo reports a split (checked on 2026-09-13).
+  499.23 on 28 August 2020; Yahoo serves 124.81, checked on 2026-09-13). OHLCV
+  is raw only from the last split on. The frame is archived as served, with
+  every split Yahoo reports beside it in ``request["splits"]``, and the
+  normalizer multiplies the prices back.
+- Yahoo sometimes reports a split and has not restated the bars yet (yfinance
+  documents it as a "missing split adjustment"). Multiplying those back would
+  invent prices, so ``download`` also records the two closes Yahoo serves around
+  each ex-date, and the normalizer refuses the bars unless they are continuous.
+- A split Yahoo does not report at all cannot be seen here. The updater refuses
+  the unexplained fall it leaves in the series.
 - Splits and dividends are fetched separately and stored as their own table.
   Past dividends are split-adjusted the same way (AAPL's 0.77 of February 2020
   is served as 0.1925): the normalizer multiplies them back.
@@ -81,39 +88,74 @@ def _require_known_symbol(ticker: yfinance.Ticker, symbol: str) -> None:
 YAHOO_SPLIT_COLUMN = "Stock Splits"
 """Column of ``Ticker.actions`` holding split ratios, ``0.0`` on days without one."""
 
+SPLIT_WINDOW_DAYS = 15
+"""Calendar days read on each side of an ex-date to find a close on both."""
 
-def _require_no_split(ticker: yfinance.Ticker, symbol: str) -> None:
-    """Raise if Yahoo reports any split for ``symbol``.
 
-    Yahoo divides every price before a split by its ratio, even with
-    ``auto_adjust=False``: the bars of an instrument that ever split are
-    restated, not raw, and must come from another source.
+def _dated(frame: pd.DataFrame, column: str) -> list[tuple[date, float]]:
+    """Return one column of a Yahoo frame as ``(exchange-local date, value)`` pairs."""
+    days = [stamp.date() for stamp in pd.DatetimeIndex(frame.index)]
+    return list(zip(days, frame[column].to_numpy(dtype="float64").tolist(), strict=True))
+
+
+def _reported_splits(ticker: yfinance.Ticker) -> list[tuple[date, float]]:
+    """Return every split Yahoo reports, over the whole history.
 
     Parameters
     ----------
     ticker : yfinance.Ticker
         Ticker about to be downloaded.
-    symbol : str
-        Yahoo symbol, for the error message.
 
-    Raises
-    ------
-    ValueError
-        If the actions feed holds a split, naming the latest one.
+    Returns
+    -------
+    list[tuple[date, float]]
+        ``(ex_date, ratio)`` in exchange-local dates, oldest first. A spin-off
+        is in it when Yahoo codes it as a fractional split: it restates the
+        bars the same way.
     """
     actions = ticker.actions
     if actions.empty or YAHOO_SPLIT_COLUMN not in actions.columns:
-        return
-    ex_dates = [
-        pd.Timestamp(str(ex_date)).date()
-        for ex_date, ratio in actions[YAHOO_SPLIT_COLUMN].items()
-        if ratio > 0
-    ]
-    if ex_dates:
-        raise ValueError(
-            f"Yahoo restates {symbol} for {len(ex_dates)} split(s), the latest on "
-            f"{max(ex_dates)}: its bars are not raw, take them from another source"
-        )
+        return []
+    return sorted(entry for entry in _dated(actions, YAHOO_SPLIT_COLUMN) if entry[1] > 0)
+
+
+def _closes_around(ticker: yfinance.Ticker, ex_date: date) -> tuple[float | None, float | None]:
+    """Return the closes Yahoo serves on each side of an ex-date.
+
+    Parameters
+    ----------
+    ticker : yfinance.Ticker
+        Ticker being downloaded.
+    ex_date : date
+        Ex-date of a split Yahoo reports.
+
+    Returns
+    -------
+    tuple[float | None, float | None]
+        The last close before ``ex_date`` and the first one from it on, as
+        served, within :data:`SPLIT_WINDOW_DAYS`. ``None`` where Yahoo serves
+        no positive close. On the ex-date itself, during the session, the
+        second is the last price so far: enough to tell a restated history from
+        one that is not, and stored nowhere as a price.
+    """
+    window = timedelta(days=SPLIT_WINDOW_DAYS)
+    frame = ticker.history(
+        start=ex_date - window,
+        end=ex_date + window,
+        interval="1d",
+        auto_adjust=False,
+        actions=False,
+    )
+    if frame.empty:
+        return None, None
+    before: float | None = None
+    for day, close in _dated(frame, "Close"):
+        if not close > 0:  # zero, or missing
+            continue
+        if day >= ex_date:
+            return before, close
+        before = close
+    return before, None
 
 
 class YahooSource:
@@ -165,9 +207,8 @@ class YahooSource:
         Raises
         ------
         ValueError
-            If ``start`` is after ``end``, if the clock is not UTC, if Yahoo
-            reports a split for an ETF or equity (its bars would be restated),
-            or if Yahoo does not know ``instrument.source_symbol``.
+            If ``start`` is after ``end``, if the clock is not UTC, or if Yahoo
+            does not know ``instrument.source_symbol``.
 
         Notes
         -----
@@ -181,6 +222,14 @@ class YahooSource:
 
         Enregistre ``yfinance.__version__`` dans ``request`` : le jour ou une
         mise a jour change les colonnes, tu sauras quels snapshots sont concernes.
+
+        When Yahoo reports splits, ``request["splits"]`` lists them all, one
+        ``{"ex_date", "ratio", "close_before", "close_after"}`` each. A split
+        after ``end`` is listed too: it restates the requested bars as well.
+        The two closes are what Yahoo serves around the ex-date, and are
+        fetched only for a split after ``start``; the others move no bar of the
+        range. Nothing is interpreted here: the normalizer rebuilds the raw
+        prices, so a replay of the archive rebuilds the same ones.
         """
         if start > end:
             raise ValueError(f"start {start} is after end {end}")
@@ -201,10 +250,10 @@ class YahooSource:
         retrieved_at_utc = self._clock()
         fetch_id = make_fetch_id(retrieved_at_utc)
         ticker = yfinance.Ticker(instrument.source_symbol)
-        # Checked before the bars are fetched: restated bars must never reach raw/.
+        splits: list[tuple[date, float]] = []
         if instrument.asset_type in ASSET_TYPES_WITH_ACTIONS:
-            _require_no_split(ticker, instrument.source_symbol)
-            request["split_check"] = "no split reported"
+            splits = _reported_splits(ticker)
+            request["split_check"] = "splits reported" if splits else "no split reported"
         else:
             request["split_check"] = "not applicable"
         frame = ticker.history(
@@ -212,6 +261,21 @@ class YahooSource:
         )
         if frame.empty:
             _require_known_symbol(ticker, instrument.source_symbol)
+        if splits:
+            recorded: list[dict[str, object]] = []
+            for ex_date, ratio in splits:
+                before, after = None, None
+                if start < ex_date <= retrieved_at_utc.date():
+                    before, after = _closes_around(ticker, ex_date)
+                recorded.append(
+                    {
+                        "ex_date": ex_date.isoformat(),
+                        "ratio": ratio,
+                        "close_before": before,
+                        "close_after": after,
+                    }
+                )
+            request["splits"] = recorded
         return RawDownload(
             instrument_id=instrument.id,
             source=self.source_id,

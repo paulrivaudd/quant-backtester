@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
@@ -1639,3 +1640,206 @@ def test_bars_frame_refuses_a_missing_field_and_a_repeated_session(
     twice = {field: [100.0, 100.0] for field in ("open", "high", "low", "close", "volume")}
     with pytest.raises(ValueError, match="repeat"):
         bars_frame(spy_etf, download, xnys, [date(2026, 9, 8), date(2026, 9, 8)], twice)
+
+
+# --- Yahoo bars: served divided by every later split ---------------------------
+
+
+def split_record(
+    ex_date: str, ratio: float, before: float | None, after: float | None
+) -> dict[str, object]:
+    """Return one split the way ``YahooSource.download`` archives it."""
+    return {"ex_date": ex_date, "ratio": ratio, "close_before": before, "close_after": after}
+
+
+def served_bars(rows: list[tuple[str, float, float]]) -> pd.DataFrame:
+    """Return a Yahoo frame of ``(day, price, volume)``, prices in float32 as Yahoo serves them."""
+    index = pd.DatetimeIndex([pd.Timestamp(day) for day, _, _ in rows], name="Date")
+    prices = [float(np.float32(price)) for _, price, _ in rows]
+    return pd.DataFrame(
+        {
+            "Open": prices,
+            "High": prices,
+            "Low": prices,
+            "Close": prices,
+            "Adj Close": prices,
+            "Volume": [volume for _, _, volume in rows],
+        },
+        index=index.tz_localize("America/New_York"),
+    )
+
+
+def with_splits(frame: pd.DataFrame, *splits: dict[str, object]) -> RawDownload:
+    """Wrap a raw bars frame with the splits archived beside it."""
+    download = bars_download(frame)
+    return replace(download, request={**download.request, "splits": list(splits)})
+
+
+def test_yahoo_bars_before_a_split_get_their_traded_prices_back(
+    spy_etf: Instrument, xnys: TradingCalendar
+) -> None:
+    # AAPL-like: 499.23 the evening before a 4-for-1 split, served as 124.8075.
+    served = served_bars([("2026-06-09", 499.23 / 4, 4_000.0), ("2026-06-10", 129.04, 5_000.0)])
+    split = split_record("2026-06-10", 4.0, 124.8075, 129.04)
+    bars = bars_of(NORMALIZER.normalize(spy_etf, with_splits(served, split), xnys))
+    for field in ("open", "high", "low", "close"):
+        assert bars[field].tolist() == [float(np.float32(499.23)), float(np.float32(129.04))]
+    assert bars["volume"].tolist() == [1_000.0, 5_000.0]
+
+
+def test_yahoo_bars_are_the_same_whichever_side_of_the_split_they_were_fetched(
+    spy_etf: Instrument, xnys: TradingCalendar
+) -> None:
+    """The look-ahead guard: a split known later does not move the bars of before it."""
+    before = NORMALIZER.normalize(
+        spy_etf, bars_download(served_bars([("2026-06-08", 40.02, 900.0)])), xnys
+    )
+    after = NORMALIZER.normalize(
+        spy_etf,
+        with_splits(
+            served_bars([("2026-06-08", 40.02 / 2, 1_800.0)]),
+            split_record("2026-06-10", 2.0, 20.1, 20.2),
+        ),
+        xnys,
+    )
+    pd.testing.assert_frame_equal(bars_of(before), bars_of(after))
+
+
+def test_yahoo_bars_undo_every_later_split_and_no_earlier_one(
+    spy_etf: Instrument, xnys: TradingCalendar
+) -> None:
+    served = served_bars(
+        [("2026-03-09", 10.0, 600.0), ("2026-04-09", 10.0, 600.0), ("2026-06-10", 10.0, 600.0)]
+    )
+    splits = [
+        split_record("2020-08-31", 7.0, None, None),  # before every bar: nothing to undo
+        split_record("2026-04-09", 2.0, 10.0, 10.0),
+        split_record("2026-06-10", 3.0, 10.0, 10.0),
+    ]
+    bars = bars_of(NORMALIZER.normalize(spy_etf, with_splits(served, *splits), xnys))
+    # On its ex-date a bar already trades split: only the later one applies.
+    assert bars["close"].tolist() == [60.0, 30.0, 10.0]
+    assert bars["volume"].tolist() == [100.0, 200.0, 600.0]
+
+
+def test_yahoo_bars_before_a_reverse_split(spy_etf: Instrument, xnys: TradingCalendar) -> None:
+    served = served_bars([("2026-06-09", 12.95 / 0.125, 1_000.0), ("2026-06-10", 104.0, 900.0)])
+    split = split_record("2026-06-10", 0.125, 103.6, 104.0)
+    bars = bars_of(NORMALIZER.normalize(spy_etf, with_splits(served, split), xnys))
+    assert bars["close"].tolist() == [float(np.float32(12.95)), 104.0]
+    assert bars["volume"].tolist() == [8_000.0, 900.0]
+
+
+@pytest.mark.parametrize("ratio", [3.0, 7.0, 10.0, 200.0, 1.5, 0.1])
+def test_a_rebuilt_price_is_within_float32_of_the_one_first_served(
+    spy_etf: Instrument, xnys: TradingCalendar, ratio: float
+) -> None:
+    for cents in range(1_000, 200_000, 997):
+        traded = cents / 100
+        served = served_bars([("2026-06-09", traded / ratio, 0.0)])
+        split = split_record("2026-06-10", ratio, 1.0, 1.0)
+        bars = bars_of(NORMALIZER.normalize(spy_etf, with_splits(served, split), xnys))
+        assert bars["close"].item() == pytest.approx(float(np.float32(traded)), rel=1.3e-7)
+
+
+def test_a_missing_price_or_volume_stays_missing_across_a_split(
+    spy_etf: Instrument, xnys: TradingCalendar
+) -> None:
+    served = served_bars([("2026-06-09", 20.0, 100.0)])
+    served[["Close", "Volume"]] = float("nan")
+    split = split_record("2026-06-10", 2.0, 20.0, 20.0)
+    bars = bars_of(NORMALIZER.normalize(spy_etf, with_splits(served, split), xnys))
+    assert math.isnan(bars["close"].item())
+    assert math.isnan(bars["volume"].item())
+    assert bars["open"].tolist() == [40.0]
+
+
+@pytest.mark.parametrize(
+    ("ratio", "before", "after", "reason"),
+    [
+        (4.0, 499.23, 129.04, "not restated"),
+        (0.125, 12.95, 104.0, "not restated"),
+        (1.281, 128.1, 100.0, "not restated"),
+        # Restated for another ratio than the one reported.
+        (10.0, 50.0, 100.0, "not restated"),
+        (4.0, 124.8, None, "no close on both sides"),
+        (4.0, None, 129.04, "no close on both sides"),
+        (1.05, 100.0, 100.0, "too small to verify"),
+        (0.95, 100.0, 100.0, "too small to verify"),
+    ],
+)
+def test_bars_yahoo_may_not_have_restated_are_refused(
+    spy_etf: Instrument,
+    xnys: TradingCalendar,
+    ratio: float,
+    before: float | None,
+    after: float | None,
+    reason: str,
+) -> None:
+    download = with_splits(
+        served_bars([("2026-06-09", 100.0, 1.0)]), split_record("2026-06-10", ratio, before, after)
+    )
+    with pytest.raises(ValueError, match=reason) as raised:
+        NORMALIZER.normalize(spy_etf, download, xnys)
+    assert "2026-06-10" in str(raised.value)
+
+
+def test_a_split_before_every_bar_is_not_judged(spy_etf: Instrument, xnys: TradingCalendar) -> None:
+    # From the ex-date on, the bars are raw, whatever Yahoo did to the earlier ones.
+    served = served_bars([("2026-06-10", 25.0, 100.0)])
+    download = with_splits(served, split_record("2026-06-10", 4.0, 100.0, 25.0))
+    bars = bars_of(NORMALIZER.normalize(spy_etf, download, xnys))
+    assert bars["close"].tolist() == [25.0]
+
+
+@pytest.mark.parametrize(
+    "splits",
+    [
+        "2026-06-10",
+        [{"ex_date": "2026-06-10"}],
+        [split_record("10/06/2026", 2.0, 1.0, 1.0)],
+        [split_record("2026-06-10", 0.0, 1.0, 1.0)],
+        [split_record("2026-06-10", float("nan"), 1.0, 1.0)],
+    ],
+    ids=["not-a-list", "missing-key", "not-iso", "zero-ratio", "nan-ratio"],
+)
+def test_an_unreadable_split_record_raises(
+    spy_etf: Instrument, xnys: TradingCalendar, splits: object
+) -> None:
+    download = bars_download(served_bars([("2026-06-09", 100.0, 1.0)]))
+    download = replace(download, request={**download.request, "splits": splits})
+    with pytest.raises(ValueError, match=r"US_SPY|ISO"):
+        NORMALIZER.normalize(spy_etf, download, xnys)
+
+
+@pytest.mark.network
+@pytest.mark.parametrize(
+    ("symbol", "last_session", "traded_close", "tolerance"),
+    [
+        # Closes as published on the day, before the split. Half a cent is all
+        # the rounding of a published close can explain.
+        ("AAPL", date(2020, 8, 28), 499.23, 0.005),  # 4-for-1
+        ("NVDA", date(2024, 6, 7), 1_208.88, 0.005),  # 10-for-1
+        # 1-for-8, then two spin-offs Yahoo codes as splits of a rounded ratio.
+        ("GE", date(2021, 7, 30), 12.95, 0.013),
+    ],
+)
+def test_yahoo_bars_live_give_back_the_close_traded_before_a_split(
+    symbol: str, last_session: date, traded_close: float, tolerance: float
+) -> None:
+    xnys = CalendarRegistry.from_directory(COMMITTED_CALENDARS).get("XNYS")
+    stock = Instrument(
+        id=f"US_{symbol}",
+        name=symbol,
+        asset_type=AssetType.EQUITY,
+        data_type=DataType.BAR,
+        currency="USD",
+        primary_source="YAHOO",
+        source_symbol=symbol,
+        tradable=True,
+        calendar_id="XNYS",
+    )
+    raw = YahooSource().download(stock, last_session, last_session)
+    assert raw.request["split_check"] == "splits reported"
+    bars = bars_of(NORMALIZER.normalize(stock, raw, xnys))
+    assert bars["close"].item() == pytest.approx(traded_close, abs=tolerance)
