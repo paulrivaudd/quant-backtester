@@ -18,6 +18,11 @@
   (`docs/CORPORATE_ACTIONS.md`, section 3).
 - `scripts/check_yahoo_splits.py` compares the rebuilt closes of a real fund
   with Euronext's. It writes nothing.
+- **`EuronextSource` asks for raw prices** (`adjusted=N`). The parameter was
+  sent empty, which returns prices divided for the splits; the module said it
+  changed nothing, checked on a dividend only. After a split, the cross-check
+  would have marked every earlier session it compared as `CONFLICT`, and the
+  reader would have served holes. A fund that never split gets the same prices.
 - An archive made before this change holds no split and gives the same bars, bit
   for bit. No stored series and no published result changes.
 

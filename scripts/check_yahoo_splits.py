@@ -1,8 +1,8 @@
 """Compare the raw prices rebuilt from Yahoo with the ones Euronext published.
 
 Yahoo divides every price before a split by its ratio; the normalizer
-multiplies them back. This checks the result on a real fund against a source
-that never adjusts anything. Run from the repository root::
+multiplies them back. This checks the result on a real fund against the raw
+prices of the exchange. Run from the repository root::
 
     uv run python scripts/check_yahoo_splits.py LQQ.PA FR0010342592-XPAR
 
@@ -45,26 +45,28 @@ CLOSE_REL_TOLERANCE = 1e-6
 """Relative gap below which two closes agree, as in ``metadata/crosscheck.toml``."""
 
 
-def compare_closes(yahoo: pd.DataFrame, euronext: pd.DataFrame) -> pd.DataFrame:
-    """Return the closes of the sessions both sources hold, side by side.
+def compare(yahoo: pd.DataFrame, euronext: pd.DataFrame, field: str = "close") -> pd.DataFrame:
+    """Return one field of the sessions both sources hold, side by side.
 
     Parameters
     ----------
     yahoo, euronext : pd.DataFrame
         Canonical bars of the same instrument.
+    field : str
+        Bar field compared.
 
     Returns
     -------
     pd.DataFrame
-        One row per shared session with both closes present, in date order:
-        ``session_date``, ``yahoo``, ``euronext`` and ``ratio``, Yahoo's close
+        One row per shared session with both values present, in date order:
+        ``session_date``, ``yahoo``, ``euronext`` and ``ratio``, Yahoo's value
         over Euronext's.
     """
-    published = dict(zip(euronext["session_date"], euronext["close"], strict=True))
+    published = dict(zip(euronext["session_date"], euronext[field], strict=True))
     shared = pd.DataFrame(
         [
             {"session_date": day, "yahoo": close, "euronext": published[day]}
-            for day, close in zip(yahoo["session_date"], yahoo["close"], strict=True)
+            for day, close in zip(yahoo["session_date"], yahoo[field], strict=True)
             if day in published
         ],
         columns=["session_date", "yahoo", "euronext"],
@@ -82,7 +84,7 @@ def report(splits: Sequence[tuple[date, float]], shared: pd.DataFrame) -> tuple[
     splits : Sequence[tuple[date, float]]
         ``(ex_date, ratio)`` of every split Yahoo reports.
     shared : pd.DataFrame
-        What :func:`compare_closes` returned.
+        What :func:`compare` returned.
 
     Returns
     -------
@@ -178,8 +180,16 @@ def main(arguments: Sequence[str] | None = None) -> int:
         .bars
     )
     assert yahoo is not None and euronext is not None  # both normalised a BAR
-    lines, confirmed = report(splits, compare_closes(yahoo, euronext))
+    lines, confirmed = report(splits, compare(yahoo, euronext))
     print("\n".join(lines))
+    # Shown, not judged: Yahoo's opens, highs, lows and volumes differ from the
+    # exchange's now and then without any split.
+    for field in ("open", "high", "low", "volume"):
+        shared = compare(yahoo, euronext, field)
+        same = (shared["yahoo"] - shared["euronext"]).abs() <= (
+            CLOSE_REL_TOLERANCE * shared["euronext"]
+        )
+        print(f"{field}: {int(same.sum())} of {len(shared)} agree over the whole period")
     return 0 if confirmed else 1
 
 

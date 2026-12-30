@@ -4,9 +4,13 @@ Provider quirks, all handled here and never leaked downstream (checked against
 the live endpoint on 2026-09-13):
 
 - ``instrument.source_symbol`` is ``<ISIN>-<MIC>``, e.g. ``"LU1681043599-XPAR"``.
-- Prices are the exchange's own and raw: no split or dividend adjustment. The
-  ``adjusted`` query parameter changes nothing (TotalEnergies around its
-  2 January 2025 ex-date is identical with ``N``, ``Y`` and empty).
+- Prices are the exchange's own, and raw **only with** ``adjusted=N``. Empty,
+  the parameter means ``Y``: prices before a split are divided by its ratio and
+  volumes multiplied (LQQ, split 1:200 on 9 July 2026, closed at 1881.80 the
+  day before and is served as 9.409; checked on 2026-12-30). A dividend is
+  never adjusted (TotalEnergies around its 2 January 2025 ex-date is identical
+  with ``N``, ``Y`` and empty). Fetches made before 2026-12-30 sent it empty:
+  they are raw for a fund that had not split.
 - The CSV opens with three preamble lines (a title, the requested period, the
   ISIN) before a ``;``-separated header. Dates are ``dd/mm/yyyy`` whatever
   ``date_form`` asks for, rows come newest first, and every data row carries one
@@ -293,7 +297,7 @@ class EuronextSource:
                 "decimal_separator": ".",
                 "date_form": "d/m/Y",
                 "op": "",
-                "adjusted": "",
+                "adjusted": "N",
                 "base100": "",
                 "startdate": start.isoformat(),
                 "enddate": end.isoformat(),
