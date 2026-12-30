@@ -11,6 +11,7 @@ import pytest
 from quant_backtester.data.corporate_actions import (
     ActionCorrection,
     ActionCorrections,
+    MarketMove,
 )
 from quant_backtester.data.schemas import CORPORATE_ACTIONS_SCHEMA, ActionType
 
@@ -179,3 +180,50 @@ def test_an_ex_date_that_is_a_datetime_is_refused() -> None:
                 )
             ]
         )
+
+
+MOVE = """
+[[market_move]]
+instrument_id = "FUND"
+session_date = 2027-03-15
+from_price = 100
+to_price = 70.5
+reason = "Trading resumed after a suspension; no split announced"
+"""
+
+
+def test_a_market_move_is_loaded_beside_the_corrections(tmp_path: Path) -> None:
+    reviews = ActionCorrections.from_toml(write_toml(tmp_path, SAMPLE + MOVE))
+    day = date(2027, 3, 15)
+    assert len(reviews) == 2
+    assert reviews.is_market_move("FUND", day, 100.0, 70.5)
+    # Another price, session or fund is another move, and was not reviewed.
+    assert not reviews.is_market_move("FUND", day, 100.0, 70.4)
+    assert not reviews.is_market_move("FUND", date(2027, 3, 16), 100.0, 70.5)
+    assert not reviews.is_market_move("OTHER", day, 100.0, 70.5)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("to_price = 70.5\n", "", "missing key"),
+        ("to_price", "ratio = 2.0\nto_price", "unknown key"),
+        ("70.5", '"70.5"', "not a price"),
+        ("70.5", "nan", "finite and positive"),
+        ("70.5", "0.0", "finite and positive"),
+        ("2027-03-15", "2027-03-15T00:00:00", "plain date"),
+        ("Trading resumed after a suspension; no split announced", " ", "reason"),
+    ],
+)
+def test_a_malformed_market_move_is_refused(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    assert old in MOVE
+    with pytest.raises(ValueError, match=message):
+        ActionCorrections.from_toml(write_toml(tmp_path, MOVE.replace(old, new)))
+
+
+def test_a_market_move_is_reviewed_once() -> None:
+    move = MarketMove("FUND", date(2027, 3, 15), 100.0, 70.5, "r")
+    with pytest.raises(ValueError, match="more than once"):
+        ActionCorrections([], [move, move])

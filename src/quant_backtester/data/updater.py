@@ -26,6 +26,9 @@ Three rules decide what this module may and may not do to stored history.
 **Nothing is promoted while an error stands.** The raw snapshot is archived
 first, because a download that fails validation is precisely the one to
 re-examine, and ``clean/`` is left exactly as it was.
+A move the size of a split that no corporate action explains is such an error:
+it is looked for in the series as it would be stored, once the fetch's bars and
+actions are both in it.
 
 **Stored values win.** A refetch that disagrees with history is logged as a
 revision and dropped, unless that exact field and date were reviewed into
@@ -97,6 +100,7 @@ from quant_backtester.data.validator import (
     ValidationIssue,
     ValidationReport,
     bar_row_issues,
+    unexplained_split_moves,
     validate_bars,
     validate_corporate_actions,
     validate_levels,
@@ -557,6 +561,19 @@ def _secondary_only_sessions(
         )
         for day, sources in sorted(only.items())
     ]
+
+
+def _touched_dates(
+    instrument: Instrument, frames: Mapping[str, pd.DataFrame], actions: pd.DataFrame | None
+) -> set[date]:
+    """Return the primary sessions and the ex-dates one fetch brought."""
+    primary = frames.get(instrument.primary_source)
+    touched: set[date] = set()
+    if instrument.data_type is DataType.BAR and primary is not None:
+        touched |= set(primary["session_date"])
+    if actions is not None:
+        touched |= set(actions["ex_date"])
+    return touched
 
 
 def _records(frame: pd.DataFrame) -> list[dict[str, Any]]:
@@ -1156,14 +1173,20 @@ class MarketDataUpdater:
                 self._replay(instrument, applied, archived, issues)
                 if any(issue.severity is Severity.ERROR for issue in issues):
                     raise _PromotionRefused([])
-        except (_PromotionRefused, TransactionDoomed):
+                moves = self._unexplained_moves(instrument, None)
+                if moves:
+                    raise _PromotionRefused(moves)
+        except (_PromotionRefused, TransactionDoomed) as refused:
+            if isinstance(refused, _PromotionRefused):
+                issues.extend(refused.issues)
             issues.append(
                 _issue(
                     "REBUILD_ABANDONED",
                     Severity.ERROR,
                     instrument.id,
                     None,
-                    f"{instrument.id}: a replayed fetch no longer passes; nothing was "
+                    f"{instrument.id}: a replayed fetch, or the series it gives, no longer "
+                    "passes; nothing was "
                     "rebuilt and the clean layer is as it was",
                 )
             )
@@ -1669,6 +1692,12 @@ class MarketDataUpdater:
                         requested=requested,
                         log=log,
                     )
+                    # A replay meets the bars of a fetch before its actions, so
+                    # it is judged once, at its end: see rebuild_clean.
+                    if requested is not None:
+                        promoted += self._unexplained_moves(
+                            instrument, _touched_dates(instrument, frames, actions)
+                        )
                     # The journal of applied fetches lists promotions that
                     # held, and nothing else: an error found while promoting
                     # - a rewritten vintage used to be one - throws every
@@ -2134,6 +2163,34 @@ class MarketDataUpdater:
         ).reset_index(drop=True)
         self._repository.save_corporate_actions(table)
         return issues
+
+    def _unexplained_moves(
+        self, instrument: Instrument, touched: set[date] | None
+    ) -> list[ValidationIssue]:
+        """Return the split-sized moves of the stored series no action explains.
+
+        Parameters
+        ----------
+        instrument : Instrument
+            Instrument concerned. A published series has no such rule.
+        touched : set[date] | None
+            Dates this fetch spoke about, ``None`` for the whole series.
+
+        Returns
+        -------
+        list[ValidationIssue]
+            As :func:`unexplained_split_moves`. Called inside the promotion's
+            transaction, on what it is about to publish.
+        """
+        if instrument.data_type is not DataType.BAR:
+            return []
+        return unexplained_split_moves(
+            instrument,
+            self._repository.load_bars(instrument.id),
+            self._repository.load_corporate_actions(instrument.id),
+            self._action_corrections,
+            touched,
+        )
 
     def _checked_series(
         self,

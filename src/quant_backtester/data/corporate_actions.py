@@ -12,6 +12,13 @@ reason it was made. Nothing here inspects prices or dates to decide on its own -
 a correction that reclassified an event by itself would change past results
 whenever the provider changed a number.
 
+The same file holds the opposite review: a move the size of a split that was
+**not** a corporate action. Such a move is refused by the updater when no stored
+action explains it (:func:`quant_backtester.data.validator.unexplained_split_moves`),
+because a split the provider never reported looks exactly like a crash. When the
+market really made the move, a ``[[market_move]]`` entry says so and lets it in,
+for exactly the two prices it was written for.
+
 The file lives at ``metadata/corporate_actions.toml`` and looks like::
 
     [[correction]]
@@ -20,6 +27,13 @@ The file lives at ``metadata/corporate_actions.toml`` and looks like::
     from_type = "SPLIT"
     to_type = "SPIN_OFF"
     reason = "GE HealthCare spin-off; Yahoo reports it as a 1.281 split"
+
+    [[market_move]]
+    instrument_id = "SOME_FUND"
+    session_date = 2027-03-15
+    from_price = 100.0
+    to_price = 70.0
+    reason = "Trading resumed after a suspension; the issuer announced no split"
 
 A correction is not point-in-time: it is written the day someone reviews the
 event, and applies to the whole history from then on. That costs nothing for
@@ -33,8 +47,9 @@ before.
 
 from __future__ import annotations
 
+import math
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from datetime import date, datetime
 from pathlib import Path
@@ -87,6 +102,51 @@ CORRECTION_KEYS = frozenset(f.name for f in fields(ActionCorrection))
 """Keys of a ``[[correction]]`` table, all required."""
 
 
+@dataclass(frozen=True, slots=True)
+class MarketMove:
+    """One reviewed decision that a split-sized move was a market move.
+
+    Attributes
+    ----------
+    instrument_id : str
+        Instrument concerned.
+    session_date : date
+        Session the move ends on.
+    from_price, to_price : float
+        The two raw prices it was reviewed on, exactly as the refusal gives
+        them. A provider that changes either sends the move back to review.
+    reason : str
+        What shows that no split took place. Required.
+    """
+
+    instrument_id: str
+    session_date: date
+    from_price: float
+    to_price: float
+    reason: str
+
+
+MARKET_MOVE_KEYS = frozenset(f.name for f in fields(MarketMove))
+"""Keys of a ``[[market_move]]`` table, all required."""
+
+
+def _require_keys(table: Mapping[str, Any], keys: frozenset[str], context: str) -> None:
+    """Refuse a table that lacks a key or carries an unknown one."""
+    unknown = sorted(set(table) - keys)
+    if unknown:
+        raise ValueError(f"{context}: unknown key(s) {', '.join(unknown)}")
+    missing = sorted(keys - set(table))
+    if missing:
+        raise ValueError(f"{context}: missing key(s) {', '.join(missing)}")
+
+
+def _reviewed_price(value: object, context: str) -> float:
+    """Return a price of a ``[[market_move]]`` table, refusing what is not a number."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"{context}: {value!r} is not a price")
+    return float(value)
+
+
 class ActionCorrections:
     """The set of reviewed corrections, keyed by instrument and ex-date.
 
@@ -94,16 +154,23 @@ class ActionCorrections:
     ----------
     corrections : Sequence[ActionCorrection]
         Reviewed decisions. Empty is valid and is the normal state.
+    market_moves : Sequence[MarketMove]
+        Split-sized moves reviewed as market moves. Empty in the normal state.
 
     Raises
     ------
     ValueError
         If a correction has a blank reason, an ``ex_date`` that is not a plain
         date, a pair outside :data:`CORRECTIBLE`, or repeats the key of another:
-        two reviews of one event cannot both be the one that was made.
+        two reviews of one event cannot both be the one that was made. The same
+        holds for a market move, whose prices must be finite and positive.
     """
 
-    def __init__(self, corrections: Sequence[ActionCorrection]) -> None:
+    def __init__(
+        self,
+        corrections: Sequence[ActionCorrection],
+        market_moves: Sequence[MarketMove] = (),
+    ) -> None:
         keys: set[tuple[str, date, ActionType]] = set()
         for correction in corrections:
             label = (
@@ -128,6 +195,20 @@ class ActionCorrections:
             keys.add(key)
         self._corrections = tuple(corrections)
         self._by_key = {(c.instrument_id, c.ex_date, c.from_type): c.to_type for c in corrections}
+        self._market_moves: dict[tuple[str, date], tuple[float, float]] = {}
+        for move in market_moves:
+            label = f"Market move of {move.instrument_id} on {move.session_date}"
+            session_date: object = move.session_date
+            if isinstance(session_date, datetime) or not isinstance(session_date, date):
+                raise ValueError(f"{label}: session_date must be a plain date")
+            if not move.reason.strip():
+                raise ValueError(f"{label}: a reason is required")
+            prices = (move.from_price, move.to_price)
+            if not all(math.isfinite(price) and price > 0 for price in prices):
+                raise ValueError(f"{label}: prices must be finite and positive, got {prices}")
+            if (move.instrument_id, move.session_date) in self._market_moves:
+                raise ValueError(f"{label}: reviewed more than once")
+            self._market_moves[(move.instrument_id, move.session_date)] = prices
 
     @classmethod
     def from_toml(cls, path: Path) -> ActionCorrections:
@@ -136,7 +217,8 @@ class ActionCorrections:
         Parameters
         ----------
         path : Path
-            File holding zero or more ``[[correction]]`` tables.
+            File holding zero or more ``[[correction]]`` and ``[[market_move]]``
+            tables.
 
         Returns
         -------
@@ -158,12 +240,7 @@ class ActionCorrections:
         corrections: list[ActionCorrection] = []
         for index, table in enumerate(raw.get("correction", []), start=1):
             context = f"{path} correction #{index}"
-            unknown = sorted(set(table) - CORRECTION_KEYS)
-            if unknown:
-                raise ValueError(f"{context}: unknown key(s) {', '.join(unknown)}")
-            missing = sorted(CORRECTION_KEYS - set(table))
-            if missing:
-                raise ValueError(f"{context}: missing key(s) {', '.join(missing)}")
+            _require_keys(table, CORRECTION_KEYS, context)
             try:
                 from_type = ActionType(table["from_type"])
                 to_type = ActionType(table["to_type"])
@@ -178,7 +255,41 @@ class ActionCorrections:
                     reason=str(table["reason"]),
                 )
             )
-        return cls(corrections)
+        market_moves: list[MarketMove] = []
+        for index, table in enumerate(raw.get("market_move", []), start=1):
+            context = f"{path} market move #{index}"
+            _require_keys(table, MARKET_MOVE_KEYS, context)
+            market_moves.append(
+                MarketMove(
+                    instrument_id=str(table["instrument_id"]),
+                    session_date=table["session_date"],
+                    from_price=_reviewed_price(table["from_price"], context),
+                    to_price=_reviewed_price(table["to_price"], context),
+                    reason=str(table["reason"]),
+                )
+            )
+        return cls(corrections, market_moves)
+
+    def is_market_move(
+        self, instrument_id: str, session_date: date, from_price: float, to_price: float
+    ) -> bool:
+        """Return whether a split-sized move was reviewed as one the market made.
+
+        Parameters
+        ----------
+        instrument_id : str
+            Instrument concerned.
+        session_date : date
+            Session the move ends on.
+        from_price, to_price : float
+            Raw prices of the move, as stored.
+
+        Returns
+        -------
+        bool
+            ``True`` only for the exact prices of the review.
+        """
+        return self._market_moves.get((instrument_id, session_date)) == (from_price, to_price)
 
     def corrected_type(self, instrument_id: str, ex_date: date, action_type: str) -> str:
         """Return what an event really was, or the label it arrived with.
@@ -234,5 +345,5 @@ class ActionCorrections:
         return corrected
 
     def __len__(self) -> int:
-        """Return how many decisions were reviewed."""
-        return len(self._corrections)
+        """Return how many decisions were reviewed, market moves included."""
+        return len(self._corrections) + len(self._market_moves)

@@ -60,7 +60,7 @@ return nor a unit one can hold. An ECB fixing is not an execution price.
 
 | Source | Serves | Declared limits |
 |---|---|---|
-| Yahoo (`sources/yahoo.py`) | daily bars, splits and dividends (separate table) | with `auto_adjust=False`, prices before a split are still adjusted: the normalizer rebuilds the raw ones from the splits Yahoo reports, and **refuses the bars when nothing shows that Yahoo restated them** ([CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md) §3); a split it does not report is not detected; no announcement or payment date; nothing for a delisted security |
+| Yahoo (`sources/yahoo.py`) | daily bars, splits and dividends (separate table) | with `auto_adjust=False`, prices before a split are still adjusted: the normalizer rebuilds the raw ones from the splits Yahoo reports, and **refuses the bars when nothing shows that Yahoo restated them** ([CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md) §3); a split it does not report is refused as an unexplained move when it is 4:3 or larger; no announcement or payment date; nothing for a delisted security |
 | Euronext (`sources/euronext.py`) | a second series of bars, raw (`adjusted=N`), for the cross-check | a rolling window of 730 days (`EURONEXT_WINDOW`, a convention of the adapter, not a promise of the provider); the request is adapted after `ProviderRangeUnavailable` |
 | FRED (`sources/fred.py`) | published levels | the **latest version** of the series, hence restated |
 | ALFRED (`sources/alfred.py`) | the versions (*vintages*) of a FRED series | implemented, but no instrument uses it |
@@ -127,7 +127,12 @@ instrument's currency, and volume is a number of units traded.
    - `ERROR` blocks the promotion: a zero or negative price, a negative volume,
      an inconsistent OHLC, a duplicate, an invalid action;
    - `WARNING` lets it through. **An extreme move is a warning, not an
-     error**: deleting a real crash would flatter the strategy.
+     error**: deleting a real crash would flatter the strategy. One exception:
+     on an ETF or a stock, a move the size of a split (a fall of 25% or more, a
+     rise of 33% or more) that no corporate action explains is an `ERROR`,
+     `UNEXPLAINED_SPLIT_MOVE`. Nothing is deleted: the fetch waits for the
+     split to be reported, or for a review that says the market made the move
+     ([CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md) §3).
 3. **Correct what must be corrected, without repairing anything.** A
    `BarCorrection` (`bar_corrections.toml`) **deletes** one precise bar and
    gives its reason. It never manufactures a replacement price. If the defect

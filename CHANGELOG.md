@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A split-sized move that no corporate action explains is refused (2026-12-30)
+- **`UNEXPLAINED_SPLIT_MOVE` (`ERROR`)**: on an ETF or a stock, a fall of 25% or
+  more, or a rise of 33% or more, between two consecutive prices blocks the
+  promotion when the stored actions do not account for it. It used to be an
+  `EXTREME_MOVE` warning, and a split the provider did not report would have
+  entered the paper book as a loss. A split the prices do not show is refused
+  too.
+- **The series is judged as it would be stored**, bars and actions together, on
+  the sessions the fetch brings. `rebuild_clean` judges the whole series: a
+  store that already holds such a move is not rebuilt until it is reviewed.
+- **`[[market_move]]` in `metadata/corporate_actions.toml`** records that the
+  market made the move, for the two exact prices reviewed. No committed file
+  changes, and the file of an existing store stays valid.
+- No stored series and no published result changes.
+
 ### Yahoo bars of a fund that split are rebuilt instead of refused (2026-12-30)
 - **`YahooSource.download` no longer refuses** an ETF or a stock with a split.
   The frame is archived as served; `request["splits"]` keeps every split Yahoo
@@ -14,8 +29,6 @@
 - **It refuses the bars when nothing shows that Yahoo restated them**: a jump
   across the ex-date, an ex-date not traded yet, or a ratio too small to
   verify. An update then stores nothing and catches up later.
-- A split Yahoo does not report is still not detected
-  (`docs/CORPORATE_ACTIONS.md`, section 3).
 - `scripts/check_yahoo_splits.py` compares the rebuilt closes of a real fund
   with Euronext's. It writes nothing.
 - **`EuronextSource` asks for raw prices** (`adjusted=N`). The parameter was

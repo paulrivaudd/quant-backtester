@@ -15,7 +15,8 @@ Provider quirks, all handled here and never leaked downstream:
   documents it as a "missing split adjustment"). Multiplying those back would
   invent prices, so ``download`` also records the two closes Yahoo serves around
   each ex-date, and the normalizer refuses the bars unless they are continuous.
-- A split Yahoo does not report at all cannot be seen here.
+- A split Yahoo does not report at all cannot be seen here. The updater refuses
+  the unexplained fall it leaves in the series.
 - Splits and dividends are fetched separately and stored as their own table.
   Past dividends are split-adjusted the same way (AAPL's 0.77 of February 2020
   is served as 0.1925): the normalizer multiplies them back.

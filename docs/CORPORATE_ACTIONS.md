@@ -73,10 +73,10 @@ accumulating and the rates distribute nothing.
     listed before the prices are restated, an ex-date that has not traded yet,
     and a ratio between 1/1.2 and 1.2, too small to tell from an ordinary move.
     An update then stores nothing and catches up once Yahoo is consistent.
-  - **A split Yahoo never reports is not detected.** If Yahoo restates the past
-    without a word, the overlap of the next update shows it (`SERIES_REBASED`)
-    and nothing is stored. If it does neither, the fall enters the store as a
-    price move, with an `EXTREME_MOVE` warning only.
+  - A split Yahoo does not report is stopped one step later. If Yahoo restates
+    the past without a word, the overlap of the next update shows it
+    (`SERIES_REBASED`). If it leaves the past as it was, the fall is refused as a
+    split-sized move that no action explains (below).
   - `scripts/check_yahoo_splits.py` compares the rebuilt closes of a fund with
     the ones Euronext published, over about two years, and writes nothing.
     Checked on 2026-12-30 on LQQ, split 1:200 on 2026-07-09.
@@ -92,6 +92,38 @@ accumulating and the rates distribute nothing.
   - a ratio ≤ 0 or equal to 1;
   - a dividend ≤ 0;
   - a distribution on a unit declared `ACCUMULATING` (`UNEXPECTED_DISTRIBUTION`).
+- **A split-sized move that no action explains is refused**
+  (`UNEXPLAINED_SPLIT_MOVE`, since 2026-12-30), on an ETF or a stock. A split
+  the provider does not report, or reports late, otherwise enters the store as a
+  crash, and a book holding the fund records a loss that nobody made.
+  - The price of each session is compared with the previous one, after applying
+    the actions whose ex-date falls between the two. What is left must stay
+    between a fall of 25% and a rise of 33%. A split with the wrong ratio, or
+    one the prices do not show, is therefore refused too.
+  - What is judged is the series **as it would be stored**, not the fetch: a
+    jump between the stored bars and the new ones is seen. An update judges only
+    the sessions it brings; `rebuild_clean` judges the whole series.
+  - Nothing of the fetch is stored. The raw answer is archived, the paper run
+    waits, and the next update tries again: it goes through once the provider
+    reports the split and serves the bars that go with it.
+  - **A real crash of that size is blocked too**, until a review says the market
+    made it. The refusal gives the two prices to copy into
+    `metadata/corporate_actions.toml`, and the review holds for these two prices
+    only:
+
+    ```toml
+    [[market_move]]
+    instrument_id = "SOME_FUND"
+    session_date = 2027-03-15
+    from_price = 100.0
+    to_price = 70.0
+    reason = "Trading resumed after a suspension; the issuer announced no split"
+    ```
+
+    The paper store keeps its own metadata: adopt the review there with
+    `scripts/paper_update_store.py --adopt-metadata "why"`.
+  - Not seen: a split smaller than 4:3 (5:4, 6:5), which looks like a market
+    move, and the net asset values stored as published levels.
 - `distribution_policy` (`DISTRIBUTING` / `ACCUMULATING`) says whether an empty
   dividend feed is normal or a gap.
 
@@ -162,9 +194,9 @@ split.
 
 **In the paper run**, the store follows Yahoo, whose bars are rebuilt across a
 split (see above). While Yahoo is not consistent about it, the sessions wait,
-unlogged, and are caught up afterwards. A split Yahoo never reports is the case
-to watch: the book would then value the position at the split price with the old
-quantity.
+unlogged, and are caught up afterwards. The same holds for a split Yahoo has not
+reported: its fall is refused, and the book never values the position at the
+split price with the old quantity.
 
 ### `backtest` and `analytics`: the benchmark
 
@@ -184,7 +216,6 @@ fractions of shares:
 
 - The accounting of a dividend or a spin-off on a held position: the run stops
   (see §3).
-- A split Yahoo does not report (see §3).
 - The receivable between the ex-date and the payment, and the payment delay.
 - Taxation: withholding tax, the PEA regime.
 - The delivery of a spin-off's shares, the exchange of a merger, the exercise
@@ -193,6 +224,8 @@ fractions of shares:
 - The redemption at delisting. A delisted security stops the run
   (`UnvaluablePosition`) and the benchmark, without an invented liquidation
   price.
+- A split the provider **never** reports: its bars are refused for good, since no
+  committed file can declare a missing split yet.
 - A history of announcements: the catalogue does not know the announcement
   date, and it is not a tradable feed before the ex-date.
 - Survivorship bias at the data level: Yahoo serves nothing for a delisted
