@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A report of what Yahoo revised, and of how much was read again (2026-12-30)
+- **`scripts/report_yahoo_revisions.py`** compares the archived Yahoo answers of
+  one or more stores with each other and, with `--refetch`, with the whole
+  history as served now. An update reads only the last five sessions again, so
+  a revision of an older one used to go unseen.
+- **It says what was read again before it says what changed**: sessions read at
+  least twice, and at least 30 days apart. Then the revised prices and volumes,
+  the sessions added late or withdrawn, the corporate actions that changed, and
+  which of these an update could not have met. `--csv` lists every difference.
+- **It writes in no store**: today's answers stay in memory, a store with an
+  interrupted write is refused rather than settled, and the files are listed
+  before and after.
+- `data/revision_history.py` holds the comparison. The five sessions an update
+  reads again are now named, `OVERLAP_SESSIONS`; the value is the same.
+- No stored series and no published result changes.
+
 ### A split-sized move that no corporate action explains is refused (2026-12-30)
 - **`UNEXPLAINED_SPLIT_MOVE` (`ERROR`)**: on an ETF or a stock, a fall of 25% or
   more, or a rise of 33% or more, between two consecutive prices blocks the

@@ -42,7 +42,7 @@ reproducibility, **P3** is a matter of comfort or tooling.
 | 1.6 | P3 | Gross is an attribution at constant fills. | A run without fees as a counterfactual, under its own name. |
 | 1.7 | P3 | A single account currency. | Cash accounts per currency and a valuation at the exchange rate available, before any non-euro asset. |
 | 2.2 | P2, before any strategy that reads US10Y | US10Y is declared `RESTATED`. | ALFRED as `AS_OF_DECISION`. For a daily series this takes one vintage per business day, hence a storage dimension still to design. Since N08, every run that reads it says so in its report. |
-| 2.3 | P2 | The Yahoo histories are `ASSUMED_UNREVISED` without proof. | A report of the revisions observed between downloads. Future refetches will prove nothing about the period before the first archive. |
+| 2.3 | P2 | The Yahoo histories are `ASSUMED_UNREVISED` without proof. | Tool written on 2026-12-30: `scripts/report_yahoo_revisions.py`. Still to do: run it on the local archives with `--refetch`, then review the `history_note` of each series against what it finds. Neither that run nor a later one will prove anything about the period before the first archive. |
 | 2.4 | P2 | No second source covers ESE before 2024. | An independent historical source, for the periods actually to be used. |
 | 2.5 | P2, before widening the universe | No dead security in the universes. | The data of the members that left: prices, events, dates. The dated-universe mechanism already exists. |
 | 3.3 | P3 | No immutable generations of the store. | Run folders with a copy of the store cover the retention need. Generations would only be useful for a shared store. |

@@ -166,6 +166,24 @@ exact identity (source, instrument, date, field, old and new value) appears in
 review. The resulting bar is validated again: accepting a single field can make
 the OHLC inconsistent.
 
+An update reads only the last five sessions again (`OVERLAP_SESSIONS`): **a
+revision of an older session goes unseen**, and an empty `clean/revisions.parquet`
+does not say that the provider changed nothing.
+`scripts/report_yahoo_revisions.py` measures it:
+
+```bash
+uv run python scripts/report_yahoo_revisions.py STORE [STORE ...]            # the archived answers
+uv run python scripts/report_yahoo_revisions.py STORE [STORE ...] --refetch  # and the history served today
+```
+
+It gives, per series, the share of the sessions read at least twice, and at
+least 30 days apart, then the values that moved, the sessions added late or
+withdrawn and the corporate actions that changed. It compares canonical bars, so
+a split is not read as a revision of every earlier price. A gap of at most 1e-6
+is counted apart, as rounding. Today's answer stays in memory and no store is
+written. Nothing can be said of what Yahoo served before the first archived
+answer.
+
 Each instrument declares what its history is, with `history_basis` and
 `history_note`, both mandatory in the TOML:
 

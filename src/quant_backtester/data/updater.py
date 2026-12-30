@@ -109,6 +109,13 @@ from quant_backtester.data.validator import (
 BAR_VALUE_COLUMNS: Final[tuple[str, ...]] = ("open", "high", "low", "close", "volume")
 """Bar columns the revision policy governs. Availability and lineage are not values."""
 
+OVERLAP_SESSIONS: Final[int] = 5
+"""Sessions an update reads again before the last one stored, by default.
+
+A value the provider revises in an older session is not seen by any update:
+``scripts/report_yahoo_revisions.py`` is what looks for those.
+"""
+
 _REPAIR_HINT = (
     "rebuild_clean({instrument_id!r}) recomputes the whole clean layer from raw/ "
     "and the committed configuration."
@@ -715,7 +722,7 @@ class MarketDataUpdater:
         cross_check_policy: CrossCheckPolicy,
         known_gaps: KnownGaps,
         conflict_reviews: ConflictReviews,
-        overlap_sessions: int = 5,
+        overlap_sessions: int = OVERLAP_SESSIONS,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         if overlap_sessions < 0:
