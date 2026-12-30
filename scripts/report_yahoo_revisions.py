@@ -295,7 +295,7 @@ def examine(series: Series, source: YahooSource | None) -> Report:
     return Report(
         archive=archive,
         full=compare_bars(everything, OVERLAP_SESSIONS),
-        actions=compare_actions(action_readings),
+        actions=compare_actions(action_readings, everything, OVERLAP_SESSIONS),
         refetched=len(everything) > len(archived),
         problems=tuple(problems),
     )

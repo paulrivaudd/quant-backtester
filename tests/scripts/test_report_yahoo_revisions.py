@@ -143,7 +143,10 @@ def test_todays_answer_shows_a_revision_no_update_would_and_is_not_archived(
         "out of an update's reach"
     ) in printed
     assert "corporate actions changed: 1" in printed
-    assert "2026-09-08 DIVIDEND: added (0.5)" in printed
+    assert (
+        "2026-09-08 DIVIDEND: added (0.5), between 2026-09-18 and 2026-12-27, "
+        "out of an update's reach"
+    ) in printed
     assert listing(store) == before
     with target.open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))

@@ -85,9 +85,10 @@ class Change:
     read_before, read_at : datetime
         UTC instants of the two readings the change lies between.
     within_update_reach : bool
-        Whether an ordinary update still read this session again when the
-        second reading was taken. Always ``True`` for a corporate action:
-        their whole history is served at every fetch.
+        Whether an ordinary update still asked for this day when the second
+        reading was taken. It holds for a corporate action too: the provider
+        serves their whole history at every fetch, but an update keeps only
+        those of the range it asked for, and says nothing of the others.
     """
 
     kind: ChangeKind
@@ -408,7 +409,9 @@ def compare_bars(readings: Sequence[BarReading], overlap_sessions: int) -> BarHi
     )
 
 
-def compare_actions(readings: Sequence[ActionReading]) -> tuple[Change, ...]:
+def compare_actions(
+    readings: Sequence[ActionReading], bars: Sequence[BarReading], overlap_sessions: int
+) -> tuple[Change, ...]:
     """Compare every reading of the corporate actions with the one before it.
 
     Parameters
@@ -416,6 +419,11 @@ def compare_actions(readings: Sequence[ActionReading]) -> tuple[Change, ...]:
     readings : Sequence[ActionReading]
         Readings of one instrument, in any order. Each covers the whole
         history.
+    bars : Sequence[BarReading]
+        Readings of its bars: the sessions held at a reading are what decides
+        how far back the next update asks.
+    overlap_sessions : int
+        As for :func:`compare_bars`.
 
     Returns
     -------
@@ -427,6 +435,13 @@ def compare_actions(readings: Sequence[ActionReading]) -> tuple[Change, ...]:
     ordered = sorted(readings, key=lambda reading: reading.retrieved_at_utc)
     changes: list[Change] = []
     for before, after in pairwise(ordered):
+        held = {
+            day
+            for reading in bars
+            if reading.retrieved_at_utc <= before.retrieved_at_utc
+            for day in reading.bars["session_date"]
+        }
+        reach = _reach(list(held), overlap_sessions)
         for key in sorted(before.events.keys() | after.events.keys()):
             day, action_type = key
             old, new = before.events.get(key), after.events.get(key)
@@ -449,7 +464,7 @@ def compare_actions(readings: Sequence[ActionReading]) -> tuple[Change, ...]:
                     math.nan if new is None else new[0],
                     before.retrieved_at_utc,
                     after.retrieved_at_utc,
-                    True,
+                    reach is None or day >= reach,
                 )
             )
     return tuple(changes)

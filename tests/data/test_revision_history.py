@@ -254,7 +254,7 @@ def test_an_action_is_compared_over_the_whole_history(calendars: CalendarRegistr
         read_actions(FUND, answer, calendars.get("XPAR"), YahooNormalizer(), DAYS[0])
         for answer in (after, before)
     ]
-    found = compare_actions(readings)
+    found = compare_actions(readings, [reading(FIRST, DAYS)], 5)
     assert [(change.kind, change.day, change.old, change.new) for change in found[:1]] == [
         (ChangeKind.VALUE, DAYS[0], 1.0, 1.5)
     ]
@@ -263,3 +263,19 @@ def test_an_action_is_compared_over_the_whole_history(calendars: CalendarRegistr
         (ChangeKind.ADDED, DAYS[3]),
     ]
     assert {change.field for change in found} == {"DIVIDEND"}
+
+
+def test_a_late_action_older_than_the_range_of_an_update_is_out_of_its_reach(
+    calendars: CalendarRegistry,
+) -> None:
+    """Ten sessions held: an update asks from the fifth, and drops older actions."""
+    late = {DAYS[3]: (0.5, 0.0), DAYS[4]: (0.6, 0.0)}
+    readings = [
+        read_actions(FUND, answer, calendars.get("XPAR"), YahooNormalizer(), DAYS[0])
+        for answer in (actions(FIRST, {}), actions(LATER, late))
+    ]
+    found = compare_actions(readings, [reading(FIRST, DAYS), reading(LATER, DAYS)], 5)
+    assert [(change.day, change.within_update_reach) for change in found] == [
+        (DAYS[3], False),
+        (DAYS[4], True),
+    ]
