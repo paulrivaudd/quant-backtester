@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from quant_backtester.data.calendars import TradingCalendar
+from quant_backtester.data.corporate_actions import ActionCorrections, MarketMove
 from quant_backtester.data.instruments import (
     AssetType,
     DataType,
@@ -20,11 +21,13 @@ from quant_backtester.data.instruments import (
     Instrument,
     PublicationRule,
 )
+from quant_backtester.data.schemas import ActionType
 from quant_backtester.data.validator import (
     Severity,
     ValidationIssue,
     ValidationReport,
     check_stale_open,
+    unexplained_split_moves,
     validate_bars,
     validate_corporate_actions,
     validate_levels,
@@ -1000,3 +1003,143 @@ def test_a_distributing_fund_pays_dividends_without_complaint() -> None:
     distributing = make_instrument(distribution_policy=DistributionPolicy.DISTRIBUTING)
     report = validate_corporate_actions(distributing, actions([("DIVIDEND", TUE, 0.5)]))
     assert report.issues == []
+
+
+# --- a split nobody reported --------------------------------------------------
+
+
+def closes(*prices: float) -> pd.DataFrame:
+    """Return consecutive bars flat at each price, from Tuesday on."""
+    return frame(
+        *(
+            bar(day, open_=price, high=price, low=price, close=price)
+            for day, price in zip((TUE, WED, THU, FRI), prices, strict=False)
+        )
+    )
+
+
+def events(*rows: tuple[date, ActionType, float]) -> pd.DataFrame:
+    """Return the columns of the actions the rule reads."""
+    return pd.DataFrame(
+        [{"ex_date": day, "action_type": kind.value, "value": value} for day, kind, value in rows],
+        columns=["ex_date", "action_type", "value"],
+    )
+
+
+def moves_of(
+    bars: pd.DataFrame,
+    actions: pd.DataFrame | None = None,
+    asset_type: AssetType = AssetType.ETF,
+    reviews: ActionCorrections | None = None,
+    touched: set[date] | None = None,
+) -> list[date | None]:
+    """Return the sessions the rule refuses."""
+    issues = unexplained_split_moves(
+        make_instrument(asset_type),
+        bars,
+        events() if actions is None else actions,
+        reviews or ActionCorrections([]),
+        touched,
+    )
+    assert all(issue.code == "UNEXPLAINED_SPLIT_MOVE" for issue in issues)
+    assert all(issue.severity is Severity.ERROR for issue in issues)
+    return [issue.observation_date for issue in issues]
+
+
+@pytest.mark.parametrize(
+    ("after", "refused"),
+    [
+        (0.5, True),  # 200:1
+        (50.0, True),  # 2:1
+        (66.7, True),  # 3:2
+        (72.0, True),  # 3:2 on a day the market gains 8%
+        (76.0, False),  # a crash of 24%
+        (131.0, False),
+        (200.0, True),  # 1:2 reverse split
+    ],
+)
+def test_a_split_sized_move_needs_an_explanation(after: float, refused: bool) -> None:
+    assert moves_of(closes(100.0, after)) == ([WED] if refused else [])
+
+
+@pytest.mark.parametrize(
+    ("after", "action", "refused"),
+    [
+        (50.5, (WED, ActionType.SPLIT, 2.0), False),
+        (198.0, (WED, ActionType.SPLIT, 0.5), False),
+        (60.0, (WED, ActionType.SPIN_OFF, 1.6), False),
+        (60.0, (WED, ActionType.SPECIAL_DIVIDEND, 38.0), False),
+        (50.0, (WED, ActionType.DIVIDEND, 1.0), True),  # explains 1 of 50
+        (50.0, (WED, ActionType.DIVIDEND, 100.0), True),  # as large as the price
+        (50.0, (WED, ActionType.SPLIT, 10.0), True),  # the wrong ratio
+        (100.0, (WED, ActionType.SPLIT, 2.0), True),  # the prices do not show it
+        (50.0, (TUE, ActionType.SPLIT, 2.0), True),  # already in the first price
+        (50.0, (THU, ActionType.SPLIT, 2.0), True),  # not in effect yet
+    ],
+)
+def test_an_action_explains_only_the_move_it_makes(
+    after: float, action: tuple[date, ActionType, float], refused: bool
+) -> None:
+    assert moves_of(closes(100.0, after), events(action)) == ([WED] if refused else [])
+
+
+def test_actions_in_a_hole_apply_in_date_order() -> None:
+    """A 2:1 split, then 5 per new share: 100 becomes 45."""
+    holed = frame(
+        bar(TUE, open_=100.0, high=100.0, low=100.0, close=100.0),
+        bar(FRI, open_=45.0, high=45.0, low=45.0, close=45.0),
+    )
+    both = events((THU, ActionType.DIVIDEND, 5.0), (WED, ActionType.SPLIT, 2.0))
+    issue_free = unexplained_split_moves(make_instrument(), holed, both, ActionCorrections([]))
+    assert issue_free == []
+
+
+def test_the_open_stands_in_for_a_missing_close() -> None:
+    """An order fills at that open: the session cannot be skipped."""
+    no_close = bar(WED, open_=50.0, high=50.0, low=50.0, close=math.nan)
+    first = bar(TUE, open_=100.0, high=100.0, low=100.0, close=100.0)
+    assert moves_of(frame(first, no_close)) == [WED]
+    empty = bar(WED, open_=math.nan, high=math.nan, low=math.nan, close=math.nan)
+    last = bar(THU, open_=50.0, high=50.0, low=50.0, close=50.0)
+    assert moves_of(frame(first, empty, last)) == [THU]
+
+
+def test_only_shares_can_split() -> None:
+    halved = closes(100.0, 50.0)
+    assert moves_of(halved, asset_type=AssetType.EQUITY) == [WED]
+    assert moves_of(halved, asset_type=AssetType.INDEX) == []
+    assert moves_of(halved, asset_type=AssetType.VOLATILITY) == []
+
+
+def test_no_move_without_two_prices() -> None:
+    assert moves_of(closes(100.0)) == []
+    assert moves_of(closes(100.0).iloc[0:0]) == []
+
+
+def test_only_the_moves_a_fetch_touched_are_judged() -> None:
+    twice = closes(100.0, 50.0, 25.0, 25.0)
+    assert moves_of(twice) == [WED, THU]
+    assert moves_of(twice, touched={FRI}) == []
+    assert moves_of(twice, touched={THU}) == [THU]
+    assert moves_of(twice, touched={TUE}) == [WED]
+
+
+def test_a_later_bar_does_not_change_the_verdict_on_an_earlier_one() -> None:
+    """The fall comes back the next day: it was refused on what was known, and still is."""
+    assert moves_of(closes(100.0, 50.0)) == [WED]
+    assert moves_of(closes(100.0, 50.0, 100.0)) == [WED, THU]
+
+
+def test_a_reviewed_market_move_holds_for_its_own_prices() -> None:
+    review = MarketMove(make_instrument().id, WED, 100.0, 70.0, "a crash, no split announced")
+    reviews = ActionCorrections([], [review])
+    assert moves_of(closes(100.0, 70.0), reviews=reviews) == []
+    assert moves_of(closes(100.0, 69.0), reviews=reviews) == [WED]
+
+
+def test_the_refusal_gives_the_prices_a_review_needs() -> None:
+    (issue,) = unexplained_split_moves(
+        make_instrument(), closes(100.0, 1 / 3), events(), ActionCorrections([])
+    )
+    assert f"from_price = 100.0 and to_price = {1 / 3!r}" in issue.message
+    assert "no corporate action is declared" in issue.message

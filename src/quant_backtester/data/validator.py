@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -24,6 +24,7 @@ from typing import Any
 import pandas as pd
 
 from quant_backtester.data.calendars import CalendarCoverageError, TradingCalendar
+from quant_backtester.data.corporate_actions import ActionCorrections
 from quant_backtester.data.instruments import (
     AssetType,
     DataType,
@@ -163,9 +164,24 @@ EXTREME_MOVE_THRESHOLDS: dict[AssetType, float | None] = {
 }
 """Absolute close-to-close move above which a bar is reported. Absent or ``None``: never.
 
-A move is not rejected, only reported: it catches the data errors that look like
-real moves - a price from another instrument, a shifted decimal, an undeclared
-split - without blocking the genuine crashes a backtest must keep.
+A move is not rejected by this rule, only reported: it catches the data errors
+that look like real moves - a price from another instrument, a shifted decimal -
+without blocking the genuine crashes a backtest must keep. On an instrument that
+can split, a move the size of a split is refused by
+:func:`unexplained_split_moves`, which knows the corporate actions.
+"""
+
+SPLITTABLE_ASSET_TYPES = frozenset({AssetType.ETF, AssetType.EQUITY})
+"""Asset types whose shares can be split. An index has none."""
+
+SPLIT_SIZED_RATIO = 4 / 3
+"""Ratio of two consecutive prices, either way, from which a move is split-sized.
+
+A fall of 25% or a rise of 33%. A 3:2 split, the smallest common one, takes a
+third off the price: it stays beyond the threshold unless the market gains 12.5%
+the same day. A smaller one (5:4, 6:5) is not told from a market move. An
+unleveraged fund does not move that much in a session; a leveraged one or a
+stock can, and its move then waits for a review.
 """
 
 
@@ -619,6 +635,128 @@ def _check_moves(instrument: Instrument, rows: list[dict[str, Any]]) -> list[Val
                 )
         previous = (day, close)
     return issues
+
+
+def unexplained_split_moves(
+    instrument: Instrument,
+    bars: pd.DataFrame,
+    actions: pd.DataFrame,
+    reviews: ActionCorrections,
+    touched: Collection[date] | None = None,
+) -> list[ValidationIssue]:
+    """Report the split-sized moves that no corporate action explains.
+
+    A split the provider does not report leaves a fall that every other rule
+    lets through, and a book holding the fund would record it as a loss.
+
+    Parameters
+    ----------
+    instrument : Instrument
+        Instrument the frames belong to.
+    bars : pd.DataFrame
+        Its canonical raw bars as they would be stored, in any order. Judging
+        one fetch would miss a jump between what was stored and what it brings.
+    actions : pd.DataFrame
+        Its corporate actions as they would be stored.
+    reviews : ActionCorrections
+        Reviewed decisions; a move reviewed as a market move is not reported.
+    touched : Collection[date] | None
+        Dates of the sessions and ex-dates a fetch brought: only a move whose
+        interval, start included, holds one of them is judged. ``None`` judges
+        the whole series.
+
+    Returns
+    -------
+    list[ValidationIssue]
+        One ``UNEXPLAINED_SPLIT_MOVE`` (``ERROR``) per move, dated on the
+        session it ends on. Empty outside :data:`SPLITTABLE_ASSET_TYPES`.
+
+    Notes
+    -----
+    The price of a session is its close, or its open when it has no close: that
+    open is still an execution price. It is compared with the price of the
+    previous session that has one, once the actions whose ex-date falls between
+    the two are applied to it: divided by the ratio of a split or a spin-off,
+    less the amount of a distribution. What is left has to be smaller than
+    :data:`SPLIT_SIZED_RATIO`. A split reported with the wrong ratio, or one the
+    prices do not show, is therefore refused too: the book would multiply its
+    shares and find no fall to match.
+    """
+    if instrument.asset_type not in SPLITTABLE_ASSET_TYPES:
+        return []
+    events = sorted(
+        (row["ex_date"], str(row["action_type"]), float(row["value"])) for row in _records(actions)
+    )
+    issues: list[ValidationIssue] = []
+    previous: tuple[date, float] | None = None
+    for row in sorted(_records(bars), key=lambda row: row["session_date"]):
+        day: date = row["session_date"]
+        close = _number(row["close"])
+        price = close if close is not None else _number(row["open"])
+        if price is None or price <= 0:
+            continue
+        start, previous = previous, (day, price)
+        if start is None:
+            continue
+        from_date, from_price = start
+        if touched is not None and not any(from_date <= date_ <= day for date_ in touched):
+            continue
+        between = [event for event in events if from_date < event[0] <= day]
+        expected = _price_after_actions(from_price, between)
+        if 1 / SPLIT_SIZED_RATIO < price / expected < SPLIT_SIZED_RATIO:
+            continue
+        if reviews.is_market_move(instrument.id, day, from_price, price):
+            continue
+        declared = ", ".join(f"{kind} {value:g} on {on}" for on, kind, value in between)
+        issues.append(
+            _issue(
+                "UNEXPLAINED_SPLIT_MOVE",
+                Severity.ERROR,
+                instrument,
+                day,
+                f"{instrument.id} went from {from_price!r} on {from_date} to {price!r} on {day} "
+                f"({price / from_price - 1:+.1%}), and "
+                + (
+                    f"the actions declared ({declared}) leave a move of {price / expected - 1:+.1%}"
+                    if between
+                    else "no corporate action is declared"
+                )
+                + ": a split may be missing or wrong. If the market made this move, review it as "
+                f"a [[market_move]] of metadata/corporate_actions.toml with from_price = "
+                f"{from_price!r} and to_price = {price!r}",
+                {
+                    "from_date": from_date,
+                    "from_price": from_price,
+                    "to_price": price,
+                    "expected_price": expected,
+                },
+            )
+        )
+    return issues
+
+
+def _price_after_actions(price: float, events: Sequence[tuple[date, str, float]]) -> float:
+    """Return the price a holder would see after ``events``, with no market move.
+
+    Parameters
+    ----------
+    price : float
+        Raw price before the first event.
+    events : Sequence[tuple[date, str, float]]
+        ``(ex_date, action_type, value)``, in date order.
+
+    Returns
+    -------
+    float
+        Always positive: a distribution at least as large as the price is left
+        out, so the move it should explain stays unexplained.
+    """
+    for _, action_type, value in events:
+        if action_type in (ActionType.SPLIT.value, ActionType.SPIN_OFF.value):
+            price /= value
+        elif value < price:
+            price -= value
+    return price
 
 
 def validate_bars(
@@ -1087,9 +1225,9 @@ def validate_corporate_actions(instrument: Instrument, frame: pd.DataFrame) -> V
     actions du meme type a la meme ex-date sont une erreur.
 
     Only the shape is checked. Whether a ratio is plausible - a split the prices
-    do not show - needs the bars, and belongs to a review this layer does not
-    run. What an event *was*, when the provider mislabelled it, is a reviewed
-    decision in ``metadata/corporate_actions.toml``; see
+    do not show - needs the bars: see :func:`unexplained_split_moves`. What an
+    event *was*, when the provider mislabelled it, is a reviewed decision in
+    ``metadata/corporate_actions.toml``; see
     :mod:`quant_backtester.data.corporate_actions`.
     """
     if instrument.data_type != DataType.BAR:

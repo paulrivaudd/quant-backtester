@@ -22,7 +22,11 @@ import pytest
 from quant_backtester.data.bar_corrections import BarCorrection, BarCorrections, BarDefect
 from quant_backtester.data.calendars import CalendarRegistry, TradingCalendar
 from quant_backtester.data.conflict_reviews import ConflictReviews
-from quant_backtester.data.corporate_actions import ActionCorrection, ActionCorrections
+from quant_backtester.data.corporate_actions import (
+    ActionCorrection,
+    ActionCorrections,
+    MarketMove,
+)
 from quant_backtester.data.crosscheck import CrossCheckPolicy
 from quant_backtester.data.instruments import (
     AssetType,
@@ -1088,7 +1092,7 @@ def test_a_new_corporate_action_is_added(
     """An event we did not have is stored, next to the one we did."""
     updater.download("ETF_EU", MONDAY, FRIDAY)
     yahoo.actions["ETF_EU"] = raw_actions(
-        [(WEDNESDAY, ActionType.DIVIDEND, 0.5), (THURSDAY, ActionType.SPLIT, 4.0)]
+        [(WEDNESDAY, ActionType.DIVIDEND, 0.5), (THURSDAY, ActionType.SPECIAL_DIVIDEND, 0.7)]
     )
 
     updater.update("ETF_EU")
@@ -1096,7 +1100,7 @@ def test_a_new_corporate_action_is_added(
     actions = repository.load_corporate_actions("ETF_EU")
     assert list(zip(actions["ex_date"], actions["action_type"], strict=True)) == [
         (WEDNESDAY, "DIVIDEND"),
-        (THURSDAY, "SPLIT"),
+        (THURSDAY, "SPECIAL_DIVIDEND"),
     ]
 
 
@@ -2604,3 +2608,127 @@ def test_published_until_reads_each_instrument_on_its_own_calendar(
         updater.published_until("UNKNOWN", at)
     with pytest.raises(ValueError, match="timezone-aware"):
         updater.published_until("ETF_EU", datetime(2026, 3, 12, 16, 30))
+
+
+# ---------------------------------------------------------------------------
+# A split nobody reported
+# ---------------------------------------------------------------------------
+
+
+def halved_from(day: date) -> pd.DataFrame:
+    """Return the fixture's week with every price halved from ``day`` on."""
+    return raw_bars(
+        [
+            (session, (100.0 + index) / (2.0 if session >= day else 1.0))
+            for index, session in enumerate(SESSIONS)
+        ]
+    )
+
+
+def test_an_unreported_split_is_refused_and_nothing_is_stored(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """The stored series, the actions and the journal stay as they were."""
+    assert updater.download("ETF_EU", MONDAY, WEDNESDAY).valid
+    before = repository.load_bars("ETF_EU")
+    applied = repository.load_applied_fetches("ETF_EU")
+    yahoo.rows["ETF_EU"] = halved_from(THURSDAY)
+
+    report = updater.update("ETF_EU")
+
+    assert [(issue.code, issue.observation_date) for issue in report.errors] == [
+        ("UNEXPLAINED_SPLIT_MOVE", THURSDAY)
+    ]
+    pd.testing.assert_frame_equal(repository.load_bars("ETF_EU"), before)
+    assert repository.load_applied_fetches("ETF_EU") == applied
+    assert len(repository.list_raw_fetches("ETF_EU", "YAHOO")) > len(applied)
+
+
+def test_the_series_goes_on_once_the_split_is_reported(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """A split reported late is stored with the bars it explains, and replays the same."""
+    updater.download("ETF_EU", MONDAY, WEDNESDAY)
+    yahoo.rows["ETF_EU"] = halved_from(THURSDAY)
+    assert not updater.update("ETF_EU").valid
+    yahoo.actions["ETF_EU"] = raw_actions([(THURSDAY, ActionType.SPLIT, 2.0)])
+
+    assert updater.update("ETF_EU").valid
+
+    bars = repository.load_bars("ETF_EU")
+    assert bars["close"].tolist() == [100.0, 101.0, 102.0, 51.5, 52.0]
+    # The replay meets the bars of a fetch before its actions, and still passes.
+    assert updater.rebuild_clean("ETF_EU").valid
+    pd.testing.assert_frame_equal(repository.load_bars("ETF_EU"), bars)
+
+
+def test_a_jump_between_two_fetches_that_do_not_overlap_is_refused(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """Each fetch is smooth on its own; the series they would make is not."""
+    updater.download("ETF_EU", MONDAY, WEDNESDAY)
+    yahoo.rows["ETF_EU"] = halved_from(MONDAY)
+
+    report = updater.download("ETF_EU", THURSDAY, FRIDAY)
+
+    assert [issue.code for issue in report.errors] == ["UNEXPLAINED_SPLIT_MOVE"]
+    assert repository.last_date("ETF_EU") == WEDNESDAY
+
+
+def test_a_reported_split_the_prices_do_not_show_is_refused(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """The book would double its shares at an unchanged price: a false gain."""
+    updater.download("ETF_EU", MONDAY, WEDNESDAY)
+    yahoo.actions["ETF_EU"] = raw_actions(
+        [(WEDNESDAY, ActionType.DIVIDEND, 0.5), (THURSDAY, ActionType.SPLIT, 2.0)]
+    )
+
+    report = updater.update("ETF_EU")
+
+    assert [issue.code for issue in report.errors] == ["UNEXPLAINED_SPLIT_MOVE"]
+    assert repository.load_corporate_actions("ETF_EU")["action_type"].tolist() == ["DIVIDEND"]
+
+
+def test_an_index_that_halves_is_only_reported(
+    updater: MarketDataUpdater, yahoo: FakeSource
+) -> None:
+    """An index has no shares to split."""
+    yahoo.rows["IDX_US"] = halved_from(THURSDAY)
+
+    report = updater.download("IDX_US", MONDAY, FRIDAY)
+
+    assert report.valid
+    assert "EXTREME_MOVE" in codes(report)
+
+
+def test_a_reviewed_market_move_is_stored_and_later_needed_by_a_rebuild(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    yahoo: FakeSource,
+    clock: Clock,
+) -> None:
+    """The review lets the crash in; a rebuild without it writes nothing."""
+    yahoo.rows["ETF_EU"] = halved_from(THURSDAY)
+    review = MarketMove("ETF_EU", THURSDAY, 102.0, 51.5, "synthetic crash")
+    reviewed = build_updater(
+        repository,
+        instruments,
+        calendars,
+        {"YAHOO": yahoo},
+        clock,
+        corrections=ActionCorrections([], [review]),
+    )
+    assert reviewed.download("ETF_EU", MONDAY, FRIDAY).valid
+    assert reviewed.rebuild_clean("ETF_EU").valid
+    before = repository.load_bars("ETF_EU")
+
+    unreviewed = build_updater(repository, instruments, calendars, {"YAHOO": yahoo}, clock)
+    report = unreviewed.rebuild_clean("ETF_EU")
+
+    assert [issue.code for issue in report.errors] == [
+        "UNEXPLAINED_SPLIT_MOVE",
+        "REBUILD_ABANDONED",
+    ]
+    pd.testing.assert_frame_equal(repository.load_bars("ETF_EU"), before)

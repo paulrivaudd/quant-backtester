@@ -127,7 +127,12 @@ instrument's currency, and volume is a number of units traded.
    - `ERROR` blocks the promotion: a zero or negative price, a negative volume,
      an inconsistent OHLC, a duplicate, an invalid action;
    - `WARNING` lets it through. **An extreme move is a warning, not an
-     error**: deleting a real crash would flatter the strategy.
+     error**: deleting a real crash would flatter the strategy. One exception:
+     on an ETF or a stock, a move the size of a split (a fall of 25% or more, a
+     rise of 33% or more) that no corporate action explains is an `ERROR`,
+     `UNEXPLAINED_SPLIT_MOVE`. Nothing is deleted: the fetch waits for the
+     split to be reported, or for a review that says the market made the move
+     ([CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md) §3).
 3. **Correct what must be corrected, without repairing anything.** A
    `BarCorrection` (`bar_corrections.toml`) **deletes** one precise bar and
    gives its reason. It never manufactures a replacement price. If the defect
