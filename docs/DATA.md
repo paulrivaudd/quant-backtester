@@ -60,7 +60,7 @@ return nor a unit one can hold. An ECB fixing is not an execution price.
 
 | Source | Serves | Declared limits |
 |---|---|---|
-| Yahoo (`sources/yahoo.py`) | daily bars, splits and dividends (separate table) | with `auto_adjust=False`, prices before a split are still adjusted, so **a stock or an ETF with a split in its history is refused**; no announcement or payment date; nothing for a delisted security |
+| Yahoo (`sources/yahoo.py`) | daily bars, splits and dividends (separate table) | with `auto_adjust=False`, prices before a split are still adjusted: the normalizer rebuilds the raw ones from the splits Yahoo reports, and **refuses the bars when nothing shows that Yahoo restated them** ([CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md) §3); a split it does not report is not detected; no announcement or payment date; nothing for a delisted security |
 | Euronext (`sources/euronext.py`) | a second series of bars, for the cross-check | a rolling window of 730 days (`EURONEXT_WINDOW`, a convention of the adapter, not a promise of the provider); the request is adapted after `ProviderRangeUnavailable` |
 | FRED (`sources/fred.py`) | published levels | the **latest version** of the series, hence restated |
 | ALFRED (`sources/alfred.py`) | the versions (*vintages*) of a FRED series | implemented, but no instrument uses it |

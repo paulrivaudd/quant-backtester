@@ -86,8 +86,7 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> TickerSpy:
         index=index,
     )
     # Three dividends, one before the requested range: Yahoo ignores the range, so
-    # the adapter must keep all three rows. No split: SPY never split, and a split
-    # would make the bars download refuse the instrument.
+    # the adapter must keep all three rows. No split: SPY never split.
     actions_index = pd.DatetimeIndex(
         [
             pd.Timestamp("2025-12-19", tz="America/New_York"),
@@ -466,7 +465,7 @@ def test_download_live_unknown_symbol_raises() -> None:
         YahooSource().download(unknown, date(2024, 1, 2), date(2024, 1, 5))
 
 
-# --- split guard: Yahoo restates the bars of anything that ever split -----------
+# --- splits: archived beside the bars, never undone here ------------------------
 
 
 def split_actions() -> pd.DataFrame:
@@ -484,19 +483,88 @@ def split_actions() -> pd.DataFrame:
     )
 
 
+def daily_closes(rows: list[tuple[str, float]]) -> pd.DataFrame:
+    """Return a Yahoo history frame holding closes only, New York midnights."""
+    index = pd.DatetimeIndex([pd.Timestamp(day, tz="America/New_York") for day, _ in rows])
+    return pd.DataFrame({"Close": [close for _, close in rows]}, index=index)
+
+
 @pytest.mark.parametrize(
     "asset_type", [AssetType.ETF, AssetType.EQUITY], ids=lambda asset_type: asset_type.value
 )
-def test_download_refuses_a_split_instrument_before_fetching_any_bar(
+def test_download_records_every_split_beside_the_untouched_frame(
     spy: TickerSpy, source: YahooSource, asset_type: AssetType
 ) -> None:
     spy.actions_frame = split_actions()
-    with pytest.raises(ValueError, match="2 split") as raised:
-        source.download(bar_instrument(asset_type, "AAPL"), date(2026, 9, 10), date(2026, 9, 11))
-    assert "2020-08-31" in str(raised.value)
-    assert spy.actions_reads == ["AAPL"]
-    # Restated bars must never be fetched, let alone archived.
-    assert spy.calls == []
+    result = source.download(
+        bar_instrument(asset_type, "AAPL"), date(2026, 9, 10), date(2026, 9, 11)
+    )
+    assert result.frame is spy.frame
+    assert result.request["split_check"] == "splits reported"
+    # Both are before the range: they move none of its bars, and cost no request.
+    assert result.request["splits"] == [
+        {"ex_date": "2014-06-09", "ratio": 7.0, "close_before": None, "close_after": None},
+        {"ex_date": "2020-08-31", "ratio": 4.0, "close_before": None, "close_after": None},
+    ]
+    assert len(spy.calls) == 1
+
+
+def test_download_records_the_closes_served_around_a_split_after_the_start(
+    spy: TickerSpy, source: YahooSource
+) -> None:
+    """The split is after the *end* of the range: it restates the range all the same."""
+    spy.actions_frame = split_actions()
+    spy.frame = daily_closes(
+        [
+            ("2020-08-27", 125.01),
+            ("2020-08-28", 124.81),
+            ("2020-08-31", 129.04),
+            ("2020-09-01", 134),
+        ]
+    )
+    result = source.download(
+        bar_instrument(AssetType.EQUITY, "AAPL"), date(2020, 1, 2), date(2020, 6, 30)
+    )
+    assert result.request["splits"] == [
+        {"ex_date": "2014-06-09", "ratio": 7.0, "close_before": None, "close_after": None},
+        {"ex_date": "2020-08-31", "ratio": 4.0, "close_before": 124.81, "close_after": 129.04},
+    ]
+    assert len(spy.calls) == 2
+    _, window = spy.calls[1]
+    assert (window["start"], window["end"]) == (date(2020, 8, 16), date(2020, 9, 15))
+    assert window["auto_adjust"] is False
+
+
+def test_the_closes_around_a_split_skip_a_missing_or_zero_one(
+    spy: TickerSpy, source: YahooSource
+) -> None:
+    spy.actions_frame = split_actions()
+    spy.frame = daily_closes(
+        [
+            ("2020-08-27", 125.01),
+            ("2020-08-28", float("nan")),
+            ("2020-08-31", 0.0),
+            ("2020-09-01", 134.18),
+        ]
+    )
+    result = source.download(
+        bar_instrument(AssetType.EQUITY, "AAPL"), date(2020, 1, 2), date(2020, 6, 30)
+    )
+    recorded = result.request["splits"]
+    assert isinstance(recorded, list)
+    assert (recorded[1]["close_before"], recorded[1]["close_after"]) == (125.01, 134.18)
+
+
+def test_a_split_whose_ex_date_has_not_come_is_recorded_without_closes(
+    spy: TickerSpy, spy_etf: Instrument, source: YahooSource
+) -> None:
+    index = pd.DatetimeIndex([pd.Timestamp("2026-09-14", tz="America/New_York")], name="Date")
+    spy.actions_frame = pd.DataFrame({"Dividends": [0.0], "Stock Splits": [2.0]}, index=index)
+    result = source.download(spy_etf, date(2026, 9, 10), date(2026, 9, 11))
+    assert result.request["splits"] == [
+        {"ex_date": "2026-09-14", "ratio": 2.0, "close_before": None, "close_after": None}
+    ]
+    assert len(spy.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -530,13 +598,6 @@ def test_download_of_an_etf_without_any_action_passes_the_check(
     spy.actions_frame = pd.DataFrame()
     result = source.download(spy_etf, date(2026, 9, 10), date(2026, 9, 11))
     assert len(result.frame) == 2
-
-
-@pytest.mark.network
-def test_download_live_refuses_aapl_bars_restated_for_splits() -> None:
-    aapl = bar_instrument(AssetType.EQUITY, "AAPL")
-    with pytest.raises(ValueError, match="2020-08-31"):
-        YahooSource().download(aapl, date(2020, 8, 27), date(2020, 9, 1))
 
 
 @pytest.mark.network
