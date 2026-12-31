@@ -63,7 +63,8 @@ from quant_backtester.data.sources.base import (
     make_fetch_id,
 )
 from quant_backtester.data.sources.yahoo import YahooSource
-from quant_backtester.data.updater import MarketDataUpdater, safe_end_date
+from quant_backtester.data.updater import ACTION_NOT_STORED, MarketDataUpdater, safe_end_date
+from quant_backtester.data.validator import ValidationReport
 
 FIRST_TICK = datetime(2026, 3, 13, 21, 0, tzinfo=UTC)
 """Instant of the first fetch of a test. Every later one is a second apart."""
@@ -1272,6 +1273,160 @@ def test_corporate_actions_of_other_instruments_survive(
 
     assert list(repository.load_corporate_actions("IDX_US")["value"]) == [0.1]
     assert list(repository.load_corporate_actions("ETF_EU")["value"]) == [0.5]
+
+
+class DividendYahoo:
+    """What Yahoo serves of a flat fund whose dividends it learns when it pleases.
+
+    Stands in for ``yfinance.Ticker``, like :class:`SplittingYahoo`. Its actions
+    feed ignores the range asked for, as the real one does.
+    """
+
+    history_metadata: Mapping[str, str] = {"exchangeTimezoneName": "Europe/Paris"}
+
+    def __init__(self) -> None:
+        self.dividends: dict[date, float] = {}
+
+    def ticker(self, symbol: str) -> DividendYahoo:
+        """Return itself: one fund, one ticker."""
+        return self
+
+    @property
+    def actions(self) -> pd.DataFrame:
+        """Return every dividend known now, whatever its date."""
+        days = sorted(self.dividends)
+        index = pd.DatetimeIndex([pd.Timestamp(day, tz="Europe/Paris") for day in days])
+        return pd.DataFrame({"Dividends": [self.dividends[day] for day in days]}, index=index)
+
+    def history(self, *, start: date, end: date, **_: object) -> pd.DataFrame:
+        """Return the daily bars of ``[start, end[``, all at 100."""
+        days = [day for day in SESSIONS if start <= day < end]
+        index = pd.DatetimeIndex([pd.Timestamp(day, tz="Europe/Paris") for day in days])
+        columns = ("Open", "High", "Low", "Close", "Adj Close")
+        prices = {column: [100.0] * len(days) for column in columns}
+        return pd.DataFrame({**prices, "Volume": [1_000.0] * len(days)}, index=index)
+
+
+@pytest.fixture
+def dividend_yahoo(monkeypatch: pytest.MonkeyPatch) -> DividendYahoo:
+    """Put a fund that pays dividends behind the real Yahoo adapter."""
+    provider = DividendYahoo()
+    monkeypatch.setattr(yahoo_module.yfinance, "Ticker", provider.ticker)
+    return provider
+
+
+def short_overlap_updater(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    clock: Clock,
+    corrections: ActionCorrections | None = None,
+) -> MarketDataUpdater:
+    """Return a production Yahoo updater that goes back one session only."""
+    return build_updater(
+        repository,
+        instruments,
+        calendars,
+        {"YAHOO": YahooSource(clock=clock)},
+        clock,
+        corrections=corrections,
+        overlap_sessions=1,
+        normalizers={"YAHOO": YahooNormalizer()},
+    )
+
+
+def not_stored(report: ValidationReport) -> list[date | None]:
+    """Return the ex-dates a report names as missing from the store."""
+    return [issue.observation_date for issue in report.warnings if issue.code == ACTION_NOT_STORED]
+
+
+def test_a_dividend_reported_after_its_ex_date_left_the_overlap_is_named_until_stored(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    clock: Clock,
+    dividend_yahoo: DividendYahoo,
+) -> None:
+    updater = short_overlap_updater(repository, instruments, calendars, clock)
+    assert not_stored(updater.download("ETF_EU", MONDAY, THURSDAY)) == []
+
+    # Tuesday's dividend is learnt on Friday; the update asks from Wednesday on.
+    dividend_yahoo.dividends = {TUESDAY: 2.0}
+    late = updater.update("ETF_EU")
+
+    assert late.valid
+    assert not_stored(late) == [TUESDAY]
+    (issue,) = [issue for issue in late.issues if issue.code == ACTION_NOT_STORED]
+    assert "DIVIDEND of 2 for ETF_EU on 2026-03-10" in issue.message
+    # Only reported: the session is added, the dividend is not.
+    assert repository.last_date("ETF_EU") == FRIDAY
+    assert repository.load_corporate_actions("ETF_EU").empty
+    # Said again at the next update, since the adjusted prices are still wrong.
+    assert not_stored(updater.update("ETF_EU")) == [TUESDAY]
+
+    # The way out the message gives: a fetch that covers the date.
+    repaired = updater.archive_history("ETF_EU")
+    assert repaired.valid and not_stored(repaired) == []
+    assert list(repository.load_corporate_actions("ETF_EU")["ex_date"]) == [TUESDAY]
+    assert not_stored(updater.update("ETF_EU")) == []
+    live = _clean_bytes(repository, "ETF_EU")
+    assert updater.rebuild_clean("ETF_EU").valid
+    assert _clean_bytes(repository, "ETF_EU") == live
+
+
+def test_only_a_dividend_that_adjusts_a_stored_price_is_named(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    clock: Clock,
+    dividend_yahoo: DividendYahoo,
+) -> None:
+    """Neither one of before the history, nor of its first day, nor of the future."""
+    updater = short_overlap_updater(repository, instruments, calendars, clock)
+    everything = {
+        date(1999, 3, 9): 1.0,  # before the listing, and before the calendar starts
+        MONDAY: 1.0,  # no earlier price to adjust
+        TUESDAY: 1.0,
+        THURSDAY: 1.0,  # inside the range asked for: stored
+        date(2026, 3, 17): 1.0,  # announced, not effective yet
+    }
+    dividend_yahoo.dividends = everything
+    # A first fetch has no stored history to compare with.
+    assert not_stored(updater.download("ETF_EU", WEDNESDAY, THURSDAY)) == []
+    # One that extends it backwards leaves nothing out between the two.
+    assert not_stored(updater.download("ETF_EU", MONDAY, MONDAY)) == [TUESDAY]
+
+    report = updater.update("ETF_EU")
+
+    assert not_stored(report) == [TUESDAY]
+    assert set(repository.load_corporate_actions("ETF_EU")["ex_date"]) == {MONDAY, THURSDAY}
+
+
+def test_an_action_stored_before_its_label_was_reviewed_is_not_called_missing(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    clock: Clock,
+    dividend_yahoo: DividendYahoo,
+) -> None:
+    dividend_yahoo.dividends = {TUESDAY: 2.0}
+    short_overlap_updater(repository, instruments, calendars, clock).download(
+        "ETF_EU", MONDAY, THURSDAY
+    )
+    reviewed = ActionCorrections(
+        [
+            ActionCorrection(
+                instrument_id="ETF_EU",
+                ex_date=TUESDAY,
+                from_type=ActionType.DIVIDEND,
+                to_type=ActionType.SPECIAL_DIVIDEND,
+                reason="One-off distribution",
+            )
+        ]
+    )
+    updater = short_overlap_updater(repository, instruments, calendars, clock, reviewed)
+
+    assert not_stored(updater.update("ETF_EU")) == []
 
 
 # ---------------------------------------------------------------------------

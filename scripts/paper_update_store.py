@@ -65,7 +65,8 @@ from SA16_download_data import STORE as STUDY_STORE  # noqa: E402
 
 from quant_backtester.data.calendars import CalendarRegistry  # noqa: E402
 from quant_backtester.data.instruments import InstrumentRegistry  # noqa: E402
-from quant_backtester.data.updater import MarketDataUpdater  # noqa: E402
+from quant_backtester.data.updater import ACTION_NOT_STORED, MarketDataUpdater  # noqa: E402
+from quant_backtester.data.validator import Severity  # noqa: E402
 from quant_backtester.provenance import SourceStatus, git_source_state  # noqa: E402
 
 STORE = ROOT / "runs" / "paper_sa16_store"
@@ -165,8 +166,13 @@ def update_store(updater: MarketDataUpdater, instruments: Sequence[str]) -> list
             f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)",
             flush=True,
         )
-        for issue in report.errors:
-            print(f"  ERROR {issue.code} {issue.observation_date}: {issue.message}", flush=True)
+        for issue in report.issues:
+            if issue.severity is Severity.ERROR or issue.code == ACTION_NOT_STORED:
+                print(
+                    f"  {issue.severity.value} {issue.code} {issue.observation_date}: "
+                    f"{issue.message}",
+                    flush=True,
+                )
     return outcomes
 
 

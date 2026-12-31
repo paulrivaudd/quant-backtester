@@ -132,7 +132,9 @@ instrument's currency, and volume is a number of units traded.
      rise of 33% or more) that no corporate action explains is an `ERROR`,
      `UNEXPLAINED_SPLIT_MOVE`. Nothing is deleted: the fetch waits for the
      split to be reported, or for a review that says the market made the move
-     ([CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md) §3).
+     ([CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md) §3). `ACTION_NOT_STORED` is
+     the warning to act on: the provider reports a dividend or a split the store
+     lacks, and the adjusted prices are wrong until it is fetched.
 3. **Correct what must be corrected, without repairing anything.** A
    `BarCorrection` (`bar_corrections.toml`) **deletes** one precise bar and
    gives its reason. It never manufactures a replacement price. If the defect
