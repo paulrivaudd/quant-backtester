@@ -1,0 +1,147 @@
+{
+  "hypothesis_id": "sa19_trend_unemployment_long_history_usd",
+  "reading": "NOT_SUPPORTED",
+  "window": [
+    "1961-04-01",
+    "2018-07-01"
+  ],
+  "months": 688,
+  "configurations": 6,
+  "readings": {
+    "MARKET_BUY_HOLD": {
+      "beats_declared": true,
+      "beats_stressed": true,
+      "beats_without_best_exit": true,
+      "sharpe_difference": 0.18061163714340966,
+      "holm_p": 0.054394560543945605,
+      "reading": "UNCERTAIN"
+    },
+    "TREND_ONLY": {
+      "beats_declared": false,
+      "beats_stressed": false,
+      "beats_without_best_exit": false,
+      "sharpe_difference": 0.088857015291817,
+      "holm_p": 0.1598840115988401,
+      "reading": "NOT_SUPPORTED"
+    }
+  },
+  "commit": "1af0dc1e238b3de6f04ca375ffc2dba99333e8f5",
+  "holm": {
+    "MARKET_BUY_HOLD": 0.054394560543945605,
+    "TREND_ONLY": 0.1598840115988401
+  },
+  "tests": {
+    "MARKET_BUY_HOLD": {
+      "block12": {
+        "method": "STATIONARY_CIRCULAR",
+        "statistic": "SHARPE",
+        "estimate": 0.18061163714340966,
+        "low": 0.03064641726307861,
+        "high": 0.35102966375584416,
+        "p_value": 0.027197280271972803,
+        "level": 0.95,
+        "sessions": 688,
+        "mean_block": 12,
+        "draws": 10000,
+        "seed": 20261231,
+        "analytics": {
+          "sessions_per_year": 12,
+          "risk_free_rate": 0.0,
+          "minimum_sessions": 60
+        }
+      },
+      "block6": {
+        "method": "STATIONARY_CIRCULAR",
+        "statistic": "SHARPE",
+        "estimate": 0.18061163714340966,
+        "low": 0.028119914312356397,
+        "high": 0.3544700419805275,
+        "p_value": 0.029397060293970604,
+        "level": 0.95,
+        "sessions": 688,
+        "mean_block": 6,
+        "draws": 10000,
+        "seed": 20261231,
+        "analytics": {
+          "sessions_per_year": 12,
+          "risk_free_rate": 0.0,
+          "minimum_sessions": 60
+        }
+      },
+      "block24": {
+        "method": "STATIONARY_CIRCULAR",
+        "statistic": "SHARPE",
+        "estimate": 0.18061163714340966,
+        "low": 0.025481926281016896,
+        "high": 0.35016865030291383,
+        "p_value": 0.028197180281971802,
+        "level": 0.95,
+        "sessions": 688,
+        "mean_block": 24,
+        "draws": 10000,
+        "seed": 20261231,
+        "analytics": {
+          "sessions_per_year": 12,
+          "risk_free_rate": 0.0,
+          "minimum_sessions": 60
+        }
+      }
+    },
+    "TREND_ONLY": {
+      "block12": {
+        "method": "STATIONARY_CIRCULAR",
+        "statistic": "SHARPE",
+        "estimate": 0.088857015291817,
+        "low": -0.04040138504816122,
+        "high": 0.20652003548035672,
+        "p_value": 0.1598840115988401,
+        "level": 0.95,
+        "sessions": 688,
+        "mean_block": 12,
+        "draws": 10000,
+        "seed": 20261231,
+        "analytics": {
+          "sessions_per_year": 12,
+          "risk_free_rate": 0.0,
+          "minimum_sessions": 60
+        }
+      },
+      "block6": {
+        "method": "STATIONARY_CIRCULAR",
+        "statistic": "SHARPE",
+        "estimate": 0.088857015291817,
+        "low": -0.03942211862623985,
+        "high": 0.2123217724494171,
+        "p_value": 0.1628837116288371,
+        "level": 0.95,
+        "sessions": 688,
+        "mean_block": 6,
+        "draws": 10000,
+        "seed": 20261231,
+        "analytics": {
+          "sessions_per_year": 12,
+          "risk_free_rate": 0.0,
+          "minimum_sessions": 60
+        }
+      },
+      "block24": {
+        "method": "STATIONARY_CIRCULAR",
+        "statistic": "SHARPE",
+        "estimate": 0.088857015291817,
+        "low": -0.040219143450548646,
+        "high": 0.1999196005266861,
+        "p_value": 0.15098490150984903,
+        "level": 0.95,
+        "sessions": 688,
+        "mean_block": 24,
+        "draws": 10000,
+        "seed": 20261231,
+        "analytics": {
+          "sessions_per_year": 12,
+          "risk_free_rate": 0.0,
+          "minimum_sessions": 60
+        }
+      }
+    }
+  }
+}
