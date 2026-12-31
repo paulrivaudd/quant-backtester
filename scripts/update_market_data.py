@@ -43,7 +43,7 @@ from quant_backtester.data.sources.euronext import EuronextSource
 from quant_backtester.data.sources.fred import FredSource
 from quant_backtester.data.sources.ssga_nav import SsgaNavSource
 from quant_backtester.data.sources.yahoo import YahooSource
-from quant_backtester.data.updater import HistoryCoverage, MarketDataUpdater
+from quant_backtester.data.updater import ACTION_NOT_STORED, HistoryCoverage, MarketDataUpdater
 from quant_backtester.data.validator import Severity, ValidationReport
 
 ROOT = Path(__file__).resolve().parents[1] / "market_data"
@@ -187,8 +187,11 @@ def main() -> int:
             continue
         print(report_line(instrument.id, report))
         for issue in report.issues:
-            if issue.severity is Severity.ERROR:
-                print(f"    ERROR {issue.code} {issue.observation_date}: {issue.message}")
+            if issue.severity is Severity.ERROR or issue.code == ACTION_NOT_STORED:
+                print(
+                    f"    {issue.severity.value} {issue.code} {issue.observation_date}: "
+                    f"{issue.message}"
+                )
         failed = failed or not report.valid
     return 1 if failed else 0
 

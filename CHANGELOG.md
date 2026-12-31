@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### An action Yahoo reports late is named instead of dropped in silence (2026-12-31)
+- **`ACTION_NOT_STORED` (`WARNING`)**: an update stores only the actions of the
+  days it asks for again, about the last five sessions. A dividend Yahoo adds
+  later was ignored without a word, and the adjusted prices before its ex-date
+  stayed wrong. Each fetch now names every action Yahoo reports inside the
+  stored history that the store does not hold, until it is stored.
+- **Nothing is added by the warning**, and it does not refuse the fetch.
+  `scripts/update_market_data.py --archive --only ID` fetches the whole history
+  and stores the action.
+- `update_market_data.py` and `paper_update_store.py` print this warning in
+  full. The others are still only counted.
+- No stored series and no published result changes.
+
 ### A split-sized move that no corporate action explains is refused (2026-12-30)
 - **`UNEXPLAINED_SPLIT_MOVE` (`ERROR`)**: on an ETF or a stock, a fall of 25% or
   more, or a rise of 33% or more, between two consecutive prices blocks the
