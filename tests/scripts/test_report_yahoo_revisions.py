@@ -156,6 +156,14 @@ def test_todays_answer_shows_a_revision_no_update_would_and_is_not_archived(
     ]
 
 
+def test_a_close_that_was_missing_is_shown_without_a_percentage(
+    store: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answer = bars(TODAY, DAYS, d0907=float("nan"))
+    assert main([str(store), "--refetch"], yahoo(answer)) == 0
+    assert "2026-09-07 close: 100 -> nan, between" in capsys.readouterr().out
+
+
 def test_two_stores_are_compared_together_and_a_copied_fetch_counts_once(
     store: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

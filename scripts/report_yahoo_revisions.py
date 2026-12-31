@@ -327,7 +327,9 @@ def _sessions(changes: Sequence[Change]) -> int:
 def _described(change: Change) -> str:
     """Return one change as a readable line."""
     if change.kind is ChangeKind.VALUE:
-        what = f"{change.old:.10g} -> {change.new:.10g} ({change.relative:+.4%})"
+        what = f"{change.old:.10g} -> {change.new:.10g}"
+        if not math.isnan(change.relative):
+            what += f" ({change.relative:+.4%})"
     else:
         value = change.new if change.kind is ChangeKind.ADDED else change.old
         what = change.kind.value.lower() + ("" if math.isnan(value) else f" ({value:.6g})")

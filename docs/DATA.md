@@ -186,6 +186,41 @@ is counted apart, as rounding. Today's answer stays in memory and no store is
 written. Nothing can be said of what Yahoo served before the first archived
 answer.
 
+**Measured on 2026-12-30**, on the local `market_data` and the paper store, with
+`--refetch`: 19 series, 63,447 sessions, 99.4% of them read twice at least 30
+days apart (13.5% by the archive alone).
+
+- **No close that had been published came back with another value.** The close
+  of CW8 on 2026-09-18 was gone the next day and back, identical, on 2026-10-02.
+- **Every difference is on a session, or a dividend, a few days old.** The
+  reading before the change was made within two days of the session, five for
+  the dividends. Nothing older moved.
+- **Yahoo is late in Paris**: no bar the next day for CW8 on 2026-09-17 and
+  2026-10-01 and for ESE on 2026-10-01, and no close for either on 2026-10-09.
+  All were there at the next reading.
+- **Prices retouched the next day**: the high of GLD (+0.0006%) and the open,
+  high and low of IEF (at most 0.011%) on 2026-11-19.
+- **A volume read on its own day is provisional**: 18 sessions moved, by a factor
+  of 6 for `^NDX` on 2026-11-19 and by 70% for `^GSPC` twice. The volume of GLD
+  still moved after the weekend. The first value stored is the one kept.
+- **The dividends of 2026-12-01 on IEF and HYG came late**, after 2026-12-06
+  ([CORPORATE_ACTIONS.md](CORPORATE_ACTIONS.md)).
+
+| First archived answer | Series |
+|---|---|
+| 2026-09-18 | `CW8.PA`, `^GSPC` |
+| 2026-09-20 | `ESE.PA` |
+| 2026-10-11 | `IQQ0.DE`, `IS3Q.DE`, `IS3S.DE`, `XEON.DE` |
+| 2026-10-31 | `SXRV.DE`, `QDVE.DE`, `IS3N.DE`, `4GLD.DE`, `DBZB.DE`, `XDBC.DE`, `XDWH.DE`, `XDWU.DE`, `GLD`, `HYG`, `IEF`, `^NDX` |
+
+What this supports, and what it does not. `ASSUMED_UNREVISED` holds for the
+closes of these 19 series over two to three and a half months. It stays an
+**assumption** for whatever Yahoo rewrote before the dates above, which is nearly
+the whole of the period the studies use. The `history_note` of `SP500` and `NDX`
+says that no earlier fetch exists to compare with: there is one now, and it
+agrees. The notes are left as written, because the registry enters the `run_id`
+of every run and the stores of finished studies are checked against it.
+
 Each instrument declares what its history is, with `history_basis` and
 `history_note`, both mandatory in the TOML:
 

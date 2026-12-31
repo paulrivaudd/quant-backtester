@@ -15,6 +15,7 @@ reproducibility, **P3** is a matter of comfort or tooling.
 |---|---|
 | 1.3 Execution model | `Sizing.AT_DECISION`: quantities set at the decision close, executed at the open, cut down to the cash available. `scripts/sensitivity.py`: the rotation loses 0.01 point with orders set the day before, nearly 4 points at doubled costs. That script and the rotation were removed from the code on 2026-10-11. |
 | 2.1 Contested sessions | `metadata/conflict_reviews.toml`: the 13 conflicts are reviewed and settled in favour of Euronext, the listing venue, for the exact values reviewed. **The bar of 24 October 2025 cost 0.47 point, not the "about 4 points" I had written without measuring them.** |
+| 2.3 Yahoo revisions | `scripts/report_yahoo_revisions.py`, run on 2026-12-30 on 19 series: no published close changed value, 99.4% of the sessions read twice at least 30 days apart ([DATA.md](DATA.md) §7). It proves nothing about the period before the first archive, September to October 2026. |
 | 3.1 Run folder | `research.archive`: a run reread offline without recomputation, and recomputable from a verified copy of the store it read. Removed from the code on 2026-10-11. |
 | 3.2 Environment | The Python version, the hash of `uv.lock` and the versions of numpy, pandas, pyarrow and scipy go into the `run_id`. |
 | 4.1 Uncertainty | `analytics.uncertainty`: a paired block bootstrap between the strategy and its executable control. Over the README's period, the interval of the Sharpe ratios excludes zero: the rotation's Sharpe is the lowest. |
@@ -42,9 +43,9 @@ reproducibility, **P3** is a matter of comfort or tooling.
 | 1.6 | P3 | Gross is an attribution at constant fills. | A run without fees as a counterfactual, under its own name. |
 | 1.7 | P3 | A single account currency. | Cash accounts per currency and a valuation at the exchange rate available, before any non-euro asset. |
 | 2.2 | P2, before any strategy that reads US10Y | US10Y is declared `RESTATED`. | ALFRED as `AS_OF_DECISION`. For a daily series this takes one vintage per business day, hence a storage dimension still to design. Since N08, every run that reads it says so in its report. |
-| 2.3 | P2 | The Yahoo histories are `ASSUMED_UNREVISED` without proof. | Tool written on 2026-12-30: `scripts/report_yahoo_revisions.py`. Still to do: run it on the local archives with `--refetch`, then review the `history_note` of each series against what it finds. Neither that run nor a later one will prove anything about the period before the first archive. |
 | 2.4 | P2 | No second source covers ESE before 2024. | An independent historical source, for the periods actually to be used. |
 | 2.5 | P2, before widening the universe | No dead security in the universes. | The data of the members that left: prices, events, dates. The dated-universe mechanism already exists. |
+| 2.6 | P2 | A close Yahoo fills in late stays a hole. A bar served without its close is stored as it is, and the close that comes next is a revision, logged and ignored. Euronext covers CW8 and ESE; the Xetra and US series have no second source. Not seen on them so far. | A rule for a missing value the provider fills in, apart from a value that moves, or a review through `accepted_revisions.toml` each time. |
 | 3.3 | P3 | No immutable generations of the store. | Run folders with a copy of the store cover the retention need. Generations would only be useful for a shared store. |
 | 4.3 | P2 | No parameter sweep engine. | A declared grid, with rolling start dates and costs ×1 and ×2, each point entered in the register, and a budget of trials fixed in advance. |
 | 4.6 | P3 | Signals S4/S5, `StrategyState`. | Only after 4.3, otherwise variants multiply that cannot be judged. |
