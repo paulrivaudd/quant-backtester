@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 import pandas as pd
 import pyarrow as pa
@@ -63,7 +63,12 @@ from quant_backtester.data.sources.base import (
     make_fetch_id,
 )
 from quant_backtester.data.sources.yahoo import YahooSource
-from quant_backtester.data.updater import ACTION_NOT_STORED, MarketDataUpdater, safe_end_date
+from quant_backtester.data.updater import (
+    ACTION_NOT_STORED,
+    VALUE_COMPLETED,
+    MarketDataUpdater,
+    safe_end_date,
+)
 from quant_backtester.data.validator import ValidationReport
 
 FIRST_TICK = datetime(2026, 3, 13, 21, 0, tzinfo=UTC)
@@ -752,6 +757,234 @@ def test_accepted_revision_is_applied(
     assert row["source_fetch_id"] != first_fetch
     # And the unreviewed open of the same day did not travel with it.
     assert row["open"] == 101.0
+
+
+def _week(**friday: float) -> pd.DataFrame:
+    """Return the ordinary week, with some of Friday's fields replaced."""
+    week = raw_bars([(day, 100.0 + index) for index, day in enumerate(SESSIONS)])
+    for field, value in friday.items():
+        week.loc[4, field] = value
+    return week
+
+
+def _stored_friday(repository: MarketDataRepository, table: str = "bars") -> dict[str, Any]:
+    """Return Friday's row of a clean table of ``ETF_EU``."""
+    frame = (
+        repository.load_bars("ETF_EU")
+        if table == "bars"
+        else repository.load_checked_bars("ETF_EU")
+    )
+    return frame.loc[frame["session_date"] == FRIDAY].iloc[0].to_dict()
+
+
+def test_a_close_served_late_fills_the_hole_it_left(
+    updater: MarketDataUpdater,
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    yahoo: FakeSource,
+) -> None:
+    """No second source, no close on the first day: the next fetch supplies it.
+
+    The first-value-wins rule protects a number already produced. Applied to a
+    missing one, it made the hole permanent.
+    """
+    yahoo.rows["ETF_EU"] = _week(close=float("nan"))
+    assert "MISSING_PRICE" in codes(updater.download("ETF_EU", MONDAY, FRIDAY))
+    before = _stored_friday(repository)
+    others = repository.load_bars("ETF_EU").iloc[:4]
+    reader = MarketDataReader(repository, instruments, calendars, reference_calendar_id="XPAR")
+    evening = datetime(2026, 3, 13, 21, 0, tzinfo=UTC)
+    hole = reader.at(evening).values(["ETF_EU"])
+    assert hole.loc["ETF_EU", "status"] is ObservationStatus.MISSING
+
+    yahoo.rows["ETF_EU"] = _week()
+    report = updater.update("ETF_EU")
+
+    assert report.valid
+    assert VALUE_COMPLETED in codes(report)
+    assert "VALUE_REVISED" not in codes(report)
+    after = _stored_friday(repository)
+    assert after["close"] == 104.0
+    assert _stored_friday(repository, "checked_bars")["close"] == 104.0
+    # The row names the fetch that completed it; nothing else in it moved,
+    # its availability included.
+    assert after["source_fetch_id"] != before["source_fetch_id"]
+    unchanged = set(before) - {"close", "source_fetch_id"}
+    assert {name: after[name] for name in unchanged} == {name: before[name] for name in unchanged}
+    pd.testing.assert_frame_equal(repository.load_bars("ETF_EU").iloc[:4], others)
+    # The log still says when the value arrived.
+    revisions = repository.load_revisions("ETF_EU")
+    assert list(revisions["field"]) == ["close"]
+    assert list(revisions["new_value"]) == [104.0]
+    served = MarketDataReader(repository, instruments, calendars, reference_calendar_id="XPAR").at(
+        evening
+    )
+    assert served.values(["ETF_EU"]).loc["ETF_EU", "value"] == 104.0
+
+
+def test_a_completed_close_then_follows_the_revision_policy(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """Only the hole is filled freely: the value that filled it is the first one stored."""
+    yahoo.rows["ETF_EU"] = _week(close=float("nan"))
+    updater.download("ETF_EU", MONDAY, FRIDAY)
+    yahoo.rows["ETF_EU"] = _week()
+    updater.update("ETF_EU")
+    yahoo.rows["ETF_EU"] = _week(close=104.5)
+
+    report = updater.update("ETF_EU")
+
+    assert VALUE_COMPLETED not in codes(report)
+    assert "VALUE_REVISED" in codes(report)
+    assert _stored_friday(repository)["close"] == 104.0
+
+
+def test_completing_a_bar_moves_none_of_the_prices_it_had(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """The bar that brings the close also retouches the low: only the close is taken."""
+    yahoo.rows["ETF_EU"] = _week(close=float("nan"))
+    updater.download("ETF_EU", MONDAY, FRIDAY)
+    yahoo.rows["ETF_EU"] = _week(low=102.5, volume=2_000.0)
+
+    report = updater.update("ETF_EU")
+
+    stored = _stored_friday(repository)
+    assert (stored["close"], stored["low"], stored["volume"]) == (104.0, 103.0, 1_000.0)
+    assert codes(report).count(VALUE_COMPLETED) == 1
+    assert codes(report).count("VALUE_REVISED") == 2
+
+
+def test_a_late_close_outside_the_stored_range_leaves_the_hole_and_the_update(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """A close above the stored high revises the high too: that takes a review.
+
+    It must not refuse the fetch either, or the series would stop there.
+    """
+    yahoo.rows["ETF_EU"] = _week(close=float("nan"))
+    updater.download("ETF_EU", MONDAY, FRIDAY)
+    yahoo.rows["ETF_EU"] = _week(high=107.0, close=106.0)
+
+    report = updater.update("ETF_EU")
+
+    assert report.valid
+    assert VALUE_COMPLETED not in codes(report)
+    stored = _stored_friday(repository)
+    assert pd.isna(stored["close"])
+    assert stored["high"] == 105.0
+
+
+def test_a_missing_volume_is_left_to_the_revision_policy(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """A volume is often provisional; a hole there is ordinary and stays."""
+    yahoo.rows["ETF_EU"] = _week(volume=float("nan"))
+    updater.download("ETF_EU", MONDAY, FRIDAY)
+    yahoo.rows["ETF_EU"] = _week()
+
+    report = updater.update("ETF_EU")
+
+    assert VALUE_COMPLETED not in codes(report)
+    assert pd.isna(_stored_friday(repository)["volume"])
+
+
+def test_a_withdrawal_a_review_accepted_is_not_filled_in_again(
+    repository: MarketDataRepository,
+    instruments: InstrumentRegistry,
+    calendars: CalendarRegistry,
+    yahoo: FakeSource,
+    fred: FakeSource,
+    clock: Clock,
+) -> None:
+    """The hole is then the reviewed state, whatever the provider serves next."""
+    accepted = AcceptedRevisions(
+        [
+            AcceptedRevision(
+                instrument_id="ETF_EU",
+                source="YAHOO",
+                table="bars",
+                observation_date=FRIDAY,
+                field="close",
+                old_value=104.0,
+                new_value=float("nan"),
+                reason="synthetic: the print was wrong",
+            )
+        ]
+    )
+    updater = build_updater(
+        repository, instruments, calendars, {"YAHOO": yahoo, "FRED": fred}, clock, accepted
+    )
+    updater.download("ETF_EU", MONDAY, FRIDAY)
+    yahoo.rows["ETF_EU"] = _week(close=float("nan"))
+    updater.update("ETF_EU")
+    assert pd.isna(_stored_friday(repository)["close"])
+    yahoo.rows["ETF_EU"] = _week()
+
+    report = updater.update("ETF_EU")
+
+    assert VALUE_COMPLETED not in codes(report)
+    assert pd.isna(_stored_friday(repository)["close"])
+
+
+def test_a_rebuild_completes_what_the_live_run_completed(
+    updater: MarketDataUpdater, repository: MarketDataRepository, yahoo: FakeSource
+) -> None:
+    """The completion follows from raw/ alone, byte for byte."""
+    yahoo.rows["ETF_EU"] = _week(close=float("nan"))
+    updater.download("ETF_EU", MONDAY, FRIDAY)
+    yahoo.rows["ETF_EU"] = _week()
+    updater.update("ETF_EU")
+    live = _clean_bytes(repository, "ETF_EU")
+
+    assert updater.rebuild_clean("ETF_EU").valid
+
+    assert _clean_bytes(repository, "ETF_EU") == live
+
+
+def test_a_bar_the_second_source_supplied_is_not_swapped_for_the_late_one(
+    repository: MarketDataRepository, calendars: CalendarRegistry, clock: Clock
+) -> None:
+    """Euronext's close was served first, so it stays, live and on a rebuild.
+
+    The two agree within the tolerance, not to the last digit: taking Yahoo's
+    late one would move a close a strategy may already have read.
+    """
+    instrument = Instrument(
+        id="ETF_EU",
+        name="Paris ETF",
+        asset_type=AssetType.ETF,
+        data_type=DataType.BAR,
+        currency="EUR",
+        primary_source="YAHOO",
+        source_symbol="CW8.PA",
+        tradable=True,
+        calendar_id="XPAR",
+        first_session=MONDAY,
+        check_sources=(CheckSource(source="EURONEXT", source_symbol="LU-XPAR"),),
+    )
+    primary = FakeSource("YAHOO", clock, rows={"ETF_EU": _week(close=float("nan"))})
+    exchange = FakeSource("EURONEXT", clock, rows={"ETF_EU": _week()})
+    updater = build_updater(
+        repository,
+        InstrumentRegistry([instrument]),
+        calendars,
+        {"YAHOO": primary, "EURONEXT": exchange},
+        clock,
+    )
+    updater.download("ETF_EU", MONDAY, FRIDAY)
+    primary.rows["ETF_EU"] = _week(close=104.00001)
+
+    report = updater.update("ETF_EU")
+
+    assert report.valid
+    assert VALUE_COMPLETED not in codes(report)
+    served = _stored_friday(repository, "checked_bars")
+    assert (served["close"], served["source"]) == (104.0, "EURONEXT")
+    live = _clean_bytes(repository, "ETF_EU")
+    assert updater.rebuild_clean("ETF_EU").valid
+    assert _clean_bytes(repository, "ETF_EU") == live
 
 
 def test_an_accepted_field_that_breaks_the_merged_bar_refuses_the_whole_promotion(

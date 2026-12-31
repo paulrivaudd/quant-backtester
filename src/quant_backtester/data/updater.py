@@ -99,6 +99,7 @@ from quant_backtester.data.sources.base import (
     utc_now,
 )
 from quant_backtester.data.validator import (
+    BAR_PRICE_FIELDS,
     Severity,
     ValidationIssue,
     ValidationReport,
@@ -131,6 +132,9 @@ ACTION_NOT_STORED: Final[str] = "ACTION_NOT_STORED"
 Named because the update scripts print it, where they only count other warnings:
 nothing else would tell that the adjusted prices are wrong.
 """
+
+VALUE_COMPLETED: Final[str] = "VALUE_COMPLETED"
+"""Code of the warning naming a missing price filled in by a later fetch."""
 
 MAX_UNPUBLISHED_DAYS: Final[int] = 30
 """Longest run of days walked back looking for a published observation.
@@ -528,6 +532,85 @@ def _merged_bar_errors(
                 )
             )
     return errors
+
+
+def _complete_missing_prices(
+    instrument: Instrument,
+    source_id: str,
+    merged: pd.DataFrame,
+    incoming: pd.DataFrame,
+    accepted: AcceptedRevisions,
+) -> tuple[pd.DataFrame, frozenset[tuple[date, str]]]:
+    """Fill the prices a stored bar never had with the ones served since.
+
+    Parameters
+    ----------
+    instrument : Instrument
+        Instrument concerned.
+    source_id : str
+        Source whose canonical series ``merged`` is.
+    merged : pd.DataFrame
+        That series after the revision policy was applied.
+    incoming : pd.DataFrame
+        What this fetch brought from the same source.
+    accepted : AcceptedRevisions
+        Reviewed decisions: a price whose withdrawal was accepted stays out.
+
+    Returns
+    -------
+    tuple[pd.DataFrame, frozenset[tuple[date, str]]]
+        The series, and the ``(session, field)`` pairs filled in. A completed
+        row takes the incoming ``source_fetch_id``, like an accepted revision.
+
+    Notes
+    -----
+    The revision policy protects a number already produced. A missing price is
+    not one, and applying the policy to it made a close served a day late a
+    permanent hole. No price already stored is touched here.
+
+    Three limits, each of which leaves the hole as it was:
+
+    - an instrument with a second source is never completed. That source may
+      already have supplied the bar, and swapping it for the late one would
+      move a price already served. The rule reads the registry rather than what
+      the other source holds, so a rebuild, which replays one source at a time,
+      reaches the state of the live run;
+    - every missing price served is filled in, or none, and only if the bar
+      then passes the row rules. A late close above the stored high is a
+      revision of the high too, and that takes a review;
+    - the volume is left to the revision policy: a provider leaving it empty is
+      ordinary, and the first one served is often provisional.
+
+    ``close_available_at_utc`` stays the instant the venue published the close,
+    not the one it was fetched at, exactly as for a bar served whole and late.
+    """
+    if instrument.check_sources:
+        return merged, frozenset()
+    served = {row["session_date"]: row for row in _records(incoming)}
+    holes = merged.loc[
+        merged["session_date"].isin(list(served))
+        & merged[list(BAR_PRICE_FIELDS)].isna().any(axis=1)
+    ]
+    completed: set[tuple[date, str]] = set()
+    result = merged.copy()
+    for index, row in zip(holes.index, _records(holes), strict=True):
+        day = row["session_date"]
+        found = {
+            field: served[day][field]
+            for field in BAR_PRICE_FIELDS
+            if pd.isna(row[field])
+            and not pd.isna(served[day][field])
+            and not accepted.withdraws(instrument.id, source_id, "bars", day, field)
+        }
+        if not found:
+            continue
+        candidate = {**row, **found, "source_fetch_id": served[day]["source_fetch_id"]}
+        if any(issue.severity is Severity.ERROR for issue in bar_row_issues(instrument, candidate)):
+            continue
+        for field in (*found, "source_fetch_id"):
+            result.loc[index, field] = candidate[field]
+        completed |= {(day, field) for field in found}
+    return result, frozenset(completed)
 
 
 def _secondary_only_sessions(
@@ -1930,7 +2013,8 @@ class MarketDataUpdater:
         Returns
         -------
         list[ValidationIssue]
-            One ``VALUE_REVISED`` warning per changed field, one
+            One ``VALUE_REVISED`` warning per changed field, or
+            ``VALUE_COMPLETED`` if it filled in a missing price, one
             ``SECONDARY_ONLY_SESSION`` warning per session this fetch brought
             from a check source and not from the primary, plus the
             cross-check's own issues.
@@ -1997,7 +2081,8 @@ class MarketDataUpdater:
         log : bool
             Whether to append detected revisions to the log.
         issues : list[ValidationIssue]
-            Appended to, one ``VALUE_REVISED`` per changed field.
+            Appended to, one ``VALUE_REVISED`` or ``VALUE_COMPLETED`` per
+            changed field.
 
         Returns
         -------
@@ -2028,10 +2113,6 @@ class MarketDataUpdater:
             new_fetch_id=fetch_id,
             detected_at_utc=checked_at,
         )
-        if not revisions.empty:
-            if log:
-                self._repository.append_revisions(revisions)
-            issues += self._revision_issues(instrument, revisions, "bars")
         merged = merge_with_policy(
             stored,
             incoming,
@@ -2040,6 +2121,13 @@ class MarketDataUpdater:
             key_column="session_date",
             value_columns=BAR_VALUE_COLUMNS,
         )
+        merged, completed = _complete_missing_prices(
+            instrument, source_id, merged, incoming, self._accepted_revisions
+        )
+        if not revisions.empty:
+            if log:
+                self._repository.append_revisions(revisions)
+            issues += self._revision_issues(instrument, revisions, "bars", completed)
         broken = _merged_bar_errors(instrument, source_id, merged, incoming)
         if broken:
             raise _PromotionRefused(issues + broken)
@@ -2374,11 +2462,29 @@ class MarketDataUpdater:
         return checked, issues
 
     def _revision_issues(
-        self, instrument: Instrument, revisions: pd.DataFrame, table: str
+        self,
+        instrument: Instrument,
+        revisions: pd.DataFrame,
+        table: str,
+        completed: frozenset[tuple[date, str]] = frozenset(),
     ) -> list[ValidationIssue]:
-        """Turn detected revisions into warnings, so a report says what moved."""
+        """Turn detected revisions into warnings, so a report says what moved.
+
+        ``completed`` names the ``(date, field)`` pairs that filled in a missing
+        price: they are reported as such, not as a value that changed.
+        """
         return [
             _issue(
+                VALUE_COMPLETED,
+                Severity.WARNING,
+                instrument.id,
+                row["observation_date"],
+                f"{instrument.id} {table}.{row['field']} of {row['observation_date']} was "
+                f"missing and is now served as {row['new_value']}; filled in",
+                {"new": row["new_value"]},
+            )
+            if (row["observation_date"], str(row["field"])) in completed
+            else _issue(
                 "VALUE_REVISED",
                 Severity.WARNING,
                 instrument.id,

@@ -168,6 +168,27 @@ exact identity (source, instrument, date, field, old and new value) appears in
 review. The resulting bar is validated again: accepting a single field can make
 the OHLC inconsistent.
 
+**A missing price is filled in, not revised.** Yahoo sometimes serves a bar
+without its close and adds it at the next reading. No stored number moves, so
+the late price is taken without a review and the report says `VALUE_COMPLETED`.
+Four limits:
+
+- **An instrument with a second source is never completed.** Euronext may
+  already have supplied the bar of CW8 or ESE, and swapping it for Yahoo's late
+  one would move a price already served. If both sources lacked it, the hole
+  stays until a review.
+- **Prices only.** A missing volume follows the revision rule.
+- **The completed bar must be consistent.** A late close outside the stored high
+  and low leaves the hole and a `VALUE_REVISED` warning: the high moved too, and
+  that is a revision to review.
+- **A hole a review accepted stays a hole.**
+
+The late price keeps the availability of its session's close, like a bar that
+arrives late as a whole: a backtest run afterwards reads it on the evening of
+the session, although the store did not hold it then. On the paper run, a
+session logged before the price arrived may come out differently, and the run
+then stops for review.
+
 An update reads only the last five sessions again (`OVERLAP_SESSIONS`): **a
 revision of an older session goes unseen**, and an empty `clean/revisions.parquet`
 does not say that the provider changed nothing.
