@@ -35,6 +35,9 @@ revision and dropped, unless that exact field and date were reviewed into
 ``metadata/accepted_revisions.toml``. Corporate actions follow the same rule
 without the exception: an action already stored is never rewritten, since a
 reviewed acceptance covers bars and levels only.
+A fetch adds only the actions of the range it asked for. One the provider
+reports later, once its ex-date has left the overlap, is not added: it is named
+in an ``ACTION_NOT_STORED`` warning at every fetch until a wider one stores it.
 
 **The checked layer is written for every BAR instrument**, single-source ones
 included - it is what the reader serves. A session keeps the verdict it was
@@ -121,6 +124,13 @@ _REPAIR_HINT = (
     "and the committed configuration."
 )
 """What to do about an inconsistent clean layer, said the same way everywhere."""
+
+ACTION_NOT_STORED: Final[str] = "ACTION_NOT_STORED"
+"""Code of the warning naming an action the provider reports and the store lacks.
+
+Named because the update scripts print it, where they only count other warnings:
+nothing else would tell that the adjusted prices are wrong.
+"""
 
 MAX_UNPUBLISHED_DAYS: Final[int] = 30
 """Longest run of days walked back looking for a published observation.
@@ -789,6 +799,7 @@ class MarketDataUpdater:
         self._require_consistent_clean(instrument)
         downloads, actions_download, fetch_issues = self._fetch(instrument, start, end)
         frames, actions, issues = self._normalize_all(instrument, downloads, actions_download)
+        issues += self._unstored_actions(instrument, actions_download, start, end)
         return self._ingest(
             instrument,
             frames,
@@ -875,6 +886,7 @@ class MarketDataUpdater:
 
         downloads, actions_download, fetch_issues = self._fetch(instrument, start, end)
         frames, actions, issues = self._normalize_all(instrument, downloads, actions_download)
+        issues += self._unstored_actions(instrument, actions_download, start, end)
         issues = fetch_issues + issues
         primary = downloads[instrument.primary_source]
         incoming = frames.get(instrument.primary_source)
@@ -1517,6 +1529,86 @@ class MarketDataUpdater:
             issues += self._rejected_issues(instrument, instrument.primary_source, normalized)
             actions = normalized.corporate_actions
         return frames, actions, issues
+
+    def _unstored_actions(
+        self,
+        instrument: Instrument,
+        actions_download: RawDownload | None,
+        start: date,
+        end: date,
+    ) -> list[ValidationIssue]:
+        """Report the actions the provider sent that this fetch will not store.
+
+        Parameters
+        ----------
+        instrument : Instrument
+            Instrument fetched.
+        actions_download : RawDownload | None
+            Corporate actions response, when there is one.
+        start, end : date
+            Inclusive range asked for, the only one whose actions are stored.
+
+        Returns
+        -------
+        list[ValidationIssue]
+            One :data:`ACTION_NOT_STORED` warning per action whose ex-date is
+            outside the range but inside the stored history, and that the store
+            does not hold. Empty for a first fetch.
+
+        Notes
+        -----
+        Yahoo answers with every action it knows, whatever the range asked for,
+        and sometimes learns of a dividend weeks after its ex-date. The update
+        that would have stored it has then moved on, and every adjusted price
+        before the ex-date ignores the dividend.
+
+        The answer is read a second time, over the stored history, by the same
+        normalizer. An action on or before the first session is left out: there
+        is no earlier price for it to adjust. Rows the normalizer drops are not
+        reported again here. The reviewed corrections are applied to both sides,
+        so an action stored before its label was reviewed is not called missing.
+        """
+        first = self._repository.first_date(instrument.id)
+        last = self._repository.last_date(instrument.id)
+        if actions_download is None or first is None or last is None:
+            return []
+        since, until = min(first, start), max(last, end)
+        over_history = replace(
+            actions_download,
+            request={
+                **actions_download.request,
+                "start": since.isoformat(),
+                "end_inclusive": until.isoformat(),
+            },
+        )
+        data, _ = self._normalize(instrument, instrument.primary_source, over_history)
+        if data.corporate_actions is None:
+            return []
+        held = {
+            (row["ex_date"], row["action_type"])
+            for row in _records(
+                self._action_corrections.apply(
+                    self._repository.load_corporate_actions(instrument.id)
+                )
+            )
+        }
+        return [
+            _issue(
+                ACTION_NOT_STORED,
+                Severity.WARNING,
+                instrument.id,
+                row["ex_date"],
+                f"{instrument.primary_source} reports a {row['action_type']} of {row['value']:g} "
+                f"for {instrument.id} on {row['ex_date']} that the store does not hold; this "
+                f"fetch covers {start} to {end} and does not add it, so the adjusted prices "
+                f"before that date ignore it. A fetch whose range holds the date adds it",
+                {"action_type": row["action_type"], "value": row["value"]},
+            )
+            for row in _records(self._action_corrections.apply(data.corporate_actions))
+            if since < row["ex_date"] <= until
+            and not start <= row["ex_date"] <= end
+            and (row["ex_date"], row["action_type"]) not in held
+        ]
 
     @staticmethod
     def _rejected_issues(

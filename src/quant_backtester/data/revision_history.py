@@ -87,8 +87,8 @@ class Change:
     within_update_reach : bool
         Whether an ordinary update still asked for this day when the second
         reading was taken. It holds for a corporate action too: the provider
-        serves their whole history at every fetch, but an update keeps only
-        those of the range it asked for, and says nothing of the others.
+        serves their whole history at every fetch, but an update stores only
+        those of the range it asked for (``ACTION_NOT_STORED`` names the rest).
     """
 
     kind: ChangeKind

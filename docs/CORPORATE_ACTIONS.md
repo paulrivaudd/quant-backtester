@@ -124,6 +124,25 @@ accumulating and the rates distribute nothing.
     `scripts/paper_update_store.py --adopt-metadata "why"`.
   - Not seen: a split smaller than 4:3 (5:4, 6:5), which looks like a market
     move, and the net asset values stored as published levels.
+- **An action reported late is named, not stored** (`ACTION_NOT_STORED`, a
+  warning, since 2026-12-31). An update stores only the actions of the range it
+  asks for: the overlap, five sessions back, and the new sessions. Yahoo sometimes adds a
+  dividend after its ex-date has left that range: the ones of 2026-12-01 on IEF
+  and HYG were not in its answer of 2026-12-06, and were in the one of
+  2026-12-30.
+  - Every fetch compares the whole answer, which Yahoo always sends, with the
+    store, and names each action inside the stored history that is missing. Until
+    it is stored, the adjusted prices before its ex-date ignore it.
+  - It is a warning because the bars are right: the update goes on, and both
+    update scripts print it at every run.
+  - It is not added on its own: that would change adjusted prices already read by
+    a study. To add it, fetch a range that holds the date:
+    `scripts/update_market_data.py --archive --only ID`. The action is then
+    readable from the open of its ex-date, as if it had been known on time. The
+    paper store has no such command: adding an action there is a decision to
+    take, since it may change what a plan decided on a logged session.
+  - Not seen: an **amount** Yahoo changes, or an action it withdraws, once the
+    ex-date has left the overlap. `rebuild_clean` does not repeat the warning.
 - `distribution_policy` (`DISTRIBUTING` / `ACCUMULATING`) says whether an empty
   dividend feed is normal or a gap.
 

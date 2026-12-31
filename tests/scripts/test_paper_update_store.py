@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from scripts.SA16_download_data import combined_registry, metadata_manifest
 
+from quant_backtester.data.updater import ACTION_NOT_STORED
+from quant_backtester.data.validator import Severity, ValidationIssue, ValidationReport
 from quant_backtester.provenance import SourceState, SourceStatus
 from scripts import paper_update_store
 
@@ -248,6 +250,28 @@ def test_every_instrument_is_extended_and_a_failure_is_recorded_not_swallowed() 
     assert paper_update_store.failed(outcomes) is True
     assert paper_update_store.failed(outcomes[:1]) is False
     assert paper_update_store.failed(outcomes[2:]) is True
+
+
+def test_an_action_the_store_lacks_is_printed_and_other_warnings_are_counted(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def warning(code: str) -> ValidationIssue:
+        day = date(2026, 12, 1)
+        return ValidationIssue(code, Severity.WARNING, "HYG", day, f"about {code}", {})
+
+    class Updater:
+        def update(self, instrument_id: str) -> ValidationReport:
+            return ValidationReport(
+                instrument_id, [warning(ACTION_NOT_STORED), warning("VALUE_REVISED")]
+            )
+
+    outcomes = paper_update_store.update_store(Updater(), ("HYG",))  # type: ignore[arg-type]
+
+    assert paper_update_store.failed(outcomes) is False
+    printed = capsys.readouterr().out
+    assert "0 error(s), 2 warning(s)" in printed
+    assert "WARNING ACTION_NOT_STORED 2026-12-01: about ACTION_NOT_STORED" in printed
+    assert "about VALUE_REVISED" not in printed
 
 
 def test_a_copy_left_by_an_interrupted_seed_is_replaced(tmp_path: Path) -> None:
