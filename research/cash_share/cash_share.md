@@ -119,4 +119,6 @@ funds in a PEA.
 ## Before the run
 
 This file, the configuration and the hypothesis are committed before the code.
-The run takes place once, on the owner's machine: neither series is in git.
+The run takes place once, on the owner's machine: neither series is in git. It
+refuses a store whose digest is not the one SA16's study recorded, and a French
+file that does not hash to its committed record.

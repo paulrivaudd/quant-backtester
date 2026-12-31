@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### A fixed money-market share beside CW8 and ESE: frozen, not run yet (2026-12-31)
+- **Hypothesis `cash_share_beside_world_sp500`**, its prediction and its
+  refutation criterion, in `research/cash_share/`: 10, 20 or 30% of money
+  market beside half World, half S&P 500 only scales the risk down. The funds
+  over 2018-08 to 2026-10, and the US market with Treasury bills over 1926-07
+  to 2018-07. No share is selected. Committed before any book was run.
+- `research/cash_share.py` and `scripts/run_cash_share.py`.
+- No stored series and no published result changes.
+
 ### SA19: a trend filter that waits for unemployment, frozen and run once (2026-12-31)
 - **Run once at `1af0dc1`: `NOT_SUPPORTED`**, the worse of its two readings.
   Net CAGR 12.1%, Sharpe 0.60, maximum drawdown -29.9%.

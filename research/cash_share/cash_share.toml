@@ -18,6 +18,9 @@ rebalance_band = 0.03
 [funds]
 # SA16's frozen store and window, one engine run per share.
 store = "runs/sa16_store"
+# How the store's SHA-256 begins, as SA16's study recorded it. Another store is
+# refused before any book is run.
+store_digest_prefix = "677397e6fb770978"
 first_session = 2018-08-01
 last_session = 2026-10-30
 # The equity part, in equal halves.
