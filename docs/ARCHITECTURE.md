@@ -79,7 +79,7 @@ Three more rules are checked by the same tests:
 
 | Package | Role | Key modules |
 |---|---|---|
-| `data/` | Ingestion, checking, storage and reading of market series | `sources/`, `schemas`, `normalizer`, `validator`, `crosscheck`, `revisions`, `bar_corrections`, `corporate_actions`, `known_gaps`, `conflict_reviews`, `repository`, `updater`, `reader`, `calendars`, `instruments`, `universes` |
+| `data/` | Ingestion, checking, storage and reading of market series | `sources/`, `schemas`, `normalizer`, `validator`, `crosscheck`, `revisions`, `revision_history`, `bar_corrections`, `corporate_actions`, `known_gaps`, `conflict_reviews`, `repository`, `updater`, `reader`, `calendars`, `instruments`, `universes` |
 | `signals/` | Reusable transformations of a history into a number | `base` (`Signal`, `SignalResult`), `windows`, `types`, `engine`, `snapshot`, `price/`, `risk/`, `level/`, `cross_sectional/` |
 | `portfolio/` | What a book is allowed to hold, and what it holds | `targets` (`TargetAllocation`), `allocation` (`PortfolioModel`, `ConstrainedTarget`), `constraints`, `limits` (`PortfolioLimits`), `holdings`, `state` (`PortfolioState`), `view` |
 | `execution/` | What the market does with an order | `model` (`ExecutionModel`, `Sizing`), `costs` (`CostModel`), `rounding` (lots), `orders`, `fills` (`Fill`, `ExecutionReject`) |
@@ -599,6 +599,7 @@ restored on 2026-11-15 for SA16_it2.
 | `scripts/generate_calendars.py` | regenerate the calendars from `exchange_calendars` and check them | no |
 | `scripts/check_calendar_coverage.py` | fail when fewer than 90 days of calendar remain | no |
 | `scripts/check_yahoo_splits.py` | compare the closes rebuilt from Yahoo across a split with the ones Euronext published; writes no file | yes |
+| `scripts/report_yahoo_revisions.py` | report what Yahoo changed between the archived answers of one or more stores, and how much of the history was read again; `--refetch` compares with the whole history as served now, in memory; writes in no store | only with `--refetch` |
 | `scripts/run_etf_strategies_comparison.py` | the `SA` rules on the same dates and costs (`--start`, `--end`; `SA11` left out with the note "dependency missing" without the `stats` extra); `quality_details.csv` | no |
 | `scripts/SA13_run_signature_study.py` | the `SA13` study: monthly calibrations, controls C0 to C7, contributions, status of the hypothesis, costs ×2 (`OMP_NUM_THREADS=1`, extras `ml stats signatures`) | no |
 | `scripts/SA12_run_arima_garch_study.py` | the `SA12` study: controls D0/D1/D2, two-step forecasts, status of the hypothesis, costs ×2 (`OMP_NUM_THREADS=1`) | no |

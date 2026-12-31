@@ -351,6 +351,7 @@ revision policy and a point-in-time reader: one module per job.
 | `validator.py` | rules typed by asset class |
 | `crosscheck.py` | several sources to one checked series, field by field |
 | `revisions.py` | detecting a change is not deciding to apply it |
+| `revision_history.py` | what a provider changed between two readings, and how much was read twice |
 | `corporate_actions.py` | reviewed corrections to what a provider called an event |
 | `bar_corrections.py` | reviewed decisions to drop a bar a provider sent broken |
 | `repository.py` | the only module that knows Parquet exists, one change at a time |
