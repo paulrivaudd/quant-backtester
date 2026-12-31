@@ -19,7 +19,7 @@ A daily-frequency, point-in-time backtester: each decision reads only what was p
 | SA7 - factor blend | 8.90% | 10.80% | 0.83 | -16.36% |
 | SA3 - smooth MA | 8.62% | 11.01% | 0.79 | -21.64% |
 
-No strategy of the common ranking ([ranking.csv](results/summary/ranking.csv)) beats the rebalanced 50/50 net of costs over 2021-2026. Every session of that period had already been examined, so these results are retrospective, not out of sample. SA15 to SA18 are separate studies, on other windows and references: see [Research](#research-what-is-left-to-test-and-how).
+No strategy of the common ranking ([ranking.csv](results/summary/ranking.csv)) beats the rebalanced 50/50 net of costs over 2021-2026. Every session of that period had already been examined, so these results are retrospective, not out of sample. SA15 to SA19 are separate studies, on other windows and references: see [Research](#research-what-is-left-to-test-and-how).
 
 [Case study: why none of the ten rules beats the 50/50](docs/CASE_STUDY.md) · [Case study: three frozen attempts to beat the Nasdaq](docs/CASE_STUDY_NASDAQ.md) · [Getting started](#getting-started) · [Architecture](docs/ARCHITECTURE.md) · [Research protocol](research/PROTOCOL.md)
 
@@ -188,7 +188,7 @@ I also wrote the data layer: the providers, the calendars, the local Parquet
 store, validation, cross-checking between sources, the revision policy and
 the point-in-time reader ([docs/DATA.md](docs/DATA.md)).
 
-The later studies, SA11 to SA18, are more experimental: forecasting models,
+The later studies, SA11 to SA19, are more experimental: forecasting models,
 fitted models, and studies on other funds and longer histories. They are
 research records more than finished strategies, and most of them conclude
 that the rule tested is not supported.
@@ -196,7 +196,7 @@ that the rule tested is not supported.
 ### What was done with AI tools, and how I checked it
 
 The studies added from 2026-11-07 (SA17, the long-history tests of SA16,
-SA18, and the paper run) were written with AI coding assistants under my
+SA18, SA19, and the paper run) were written with AI coding assistants under my
 direction. Each one is checked the same way: the design and a written
 prediction are committed before any return is computed, the run refuses
 uncommitted code and inputs whose hash is not the recorded one, and a second
@@ -294,7 +294,7 @@ src/quant_backtester/
 tests/           mirrors the package layout
 scripts/         command-line entry points (see docs/ARCHITECTURE.md §13)
 docs/            architecture, data layer, formulas, corporate actions, glossary
-results/         one folder per strategy or study (SA1 ... SA18) and summary/, which compares SA1 to SA14;
+results/         one folder per strategy or study (SA1 ... SA19) and summary/, which compares SA1 to SA14;
                  the raw exports of SA15 and SA16 are in a Release (results/ARCHIVE.md)
 runs/            what the study scripts export, run after run; not committed
 market_data/     metadata/ is committed; raw/, clean/ and validation/ are not
@@ -1168,6 +1168,17 @@ Treasury bills otherwise (Faber 2007), on the same 1975-01 to 2018-07 months
 as the two SA16 tests above: 9.4% a year net, Sharpe 0.35, maximum drawdown
 -46.1%. `NOT_SUPPORTED` against both references; the written prediction was
 too favourable ([study](results/SA18/trend_long_history/study.md)).
+
+### SA19: the same filter, waiting for unemployment to rise
+
+The US stock market left for Treasury bills only when its ten-month trend is
+down and unemployment, as published at the time, is above its twelve-month
+average (Philosophical Economics 2016), on 1961-04 to 2018-07: 12.1% a year net,
+Sharpe 0.60, maximum drawdown -29.9%. `NOT_SUPPORTED`: `UNCERTAIN` against the
+market held (10.2%, 0.42, -50.3%), and `NOT_SUPPORTED` against the trend filter
+alone (10.1%, 0.51, -24.6%), whose drawdown is shallower. Three exits out of
+sixteen carry nearly all of the lead over the market
+([study](results/SA19/trend_unemployment/study.md)).
 
 ## What a strategy may not do
 

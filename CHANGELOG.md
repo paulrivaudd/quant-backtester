@@ -2,13 +2,29 @@
 
 ## Unreleased
 
-### SA19: a trend filter that waits for unemployment, frozen and not run (2026-12-31)
+### SA19: a trend filter that waits for unemployment, frozen and run once (2026-12-31)
+- **Run once at `1af0dc1`: `NOT_SUPPORTED`**, the worse of its two readings.
+  Net CAGR 12.1%, Sharpe 0.60, maximum drawdown -29.9%.
+  - `UNCERTAIN` against the market held (10.2%, 0.42, -50.3%): ahead at
+    declared and doubled costs and with the best exit undone, but the Holm
+    p-value is 0.054 for a threshold of 0.05.
+  - `NOT_SUPPORTED` against the trend filter alone (10.1%, 0.51, -24.6%): the
+    CAGR and the Sharpe are higher, the drawdown is 5.2 points deeper for 2
+    allowed. The Sharpe difference is not significant (p 0.16).
+  - At doubled costs: 12.0% and 0.59, against 10.2% and 0.42, and 9.8% and
+    0.49. The readings do not change.
+  - **Three exits out of sixteen, 1974, 2002 and 2008, carry nearly all of the
+    lead over the market.** With 2008 alone undone the drawdown is the market's.
+  - The prediction had the readings right. It was too cautious on the lead over
+    the market: 1.9 points of CAGR and 0.18 of Sharpe, for ranges that stopped
+    at 1.5 and 0.15.
+  - `results/SA19/trend_unemployment/study.md`.
 - **Hypothesis `sa19_trend_unemployment_long_history_usd`**, its prediction and
   its refutation criterion, in `research/SA19/trend_unemployment.md` and
   `.toml`: the US stock market is left for Treasury bills only when its
   ten-month trend is down and unemployment is above its twelve-month average.
   1961-04 to 2018-07, against the market held and the same filter without
-  unemployment. **No return has been computed.**
+  unemployment. Committed before any return was computed.
 - **Unemployment is read as it was published**: 688 ALFRED vintages, one per
   month end, acquired by `scripts/SA19_acquire_unemployment.py` and recorded in
   `research/SA19/unemployment_inputs.json`. Seven vintages of 1961 to 1963

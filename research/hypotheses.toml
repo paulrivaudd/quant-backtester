@@ -169,7 +169,7 @@ refutation = "Per comparison: NOT_SUPPORTED for a Sharpe difference at or below 
 
 [[hypothesis]]
 hypothesis_id = "sa19_trend_unemployment_long_history_usd"
-status = "PREREGISTERED"
+status = "NOT_SUPPORTED"
 written_on = 2026-12-31
 statement = "Holding the US stock market except over a month when, at the end of the month before, its total-return level was not above the average of its last ten month-end levels and the latest published unemployment rate was above the average of its last twelve observations - the one-month Treasury bill then - beats both the market bought and held and the same trend filter without the unemployment condition, net of costs."
 universe = "Monthly, US dollars, 1961-04 to 2018-07 (688 months): Ken French Mkt-RF + RF and the one-month bill, and UNRATE read in the ALFRED vintage in force at each month end. Frozen in research/SA19/trend_unemployment.toml before the vintages were acquired and before any signal or return of the rule was computed. A published rule (Philosophical Economics, 2016) whose author chose unemployment among seven inputs on data that contain almost all of this window: replication, not discovery. A mechanism test on research series, not PEA funds, the euro or an executable book. The months from 2018-08 on, already examined, are not run."
