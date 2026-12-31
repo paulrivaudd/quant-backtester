@@ -77,7 +77,7 @@ by session): XNYS from 1990 to the end of 2027, XPAR from 2002 to the end of
 2027, XETR (Xetra, for the four funds of SA7 and SA8) from 2014 to the end of
 2027. Outside them, one gets `CalendarCoverageError`. A weekday is never
 assumed to be a session. `scripts/check_calendar_coverage.py` fails when fewer
-than 90 days of coverage remain.
+than 90 days of coverage remain; CI runs it every night.
 
 ## 3. The four dates
 
