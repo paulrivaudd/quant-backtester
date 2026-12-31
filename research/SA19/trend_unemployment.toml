@@ -1,0 +1,122 @@
+# SA19: a trend filter that only acts while unemployment is rising, monthly, in
+# US dollars: frozen design.
+#
+# Written 2026-12-31, before the unemployment vintages were acquired and before
+# any level, average, signal or return of this rule was computed.
+# research/SA19/trend_unemployment.md explains each entry. The study's script
+# must read this file and nothing else for its parameters; a change after the
+# first run is a new hypothesis, not a correction.
+
+written_on = 2026-12-31
+hypothesis_id = "sa19_trend_unemployment_long_history_usd"
+# The French factor file of SA16's long-history archive, unchanged: the run
+# refuses bytes that do not hash to the record.
+archive = "runs/sa16_long_inputs_20261114"
+inputs = "research/SA16/long_history_inputs.json"
+# Still to acquire. The hashes of the vintages are committed in this file
+# before any return is computed.
+unemployment_inputs = "research/SA19/unemployment_inputs.json"
+
+[window]
+# First decision at the end of 1961-03, the first month for which unrevised
+# unemployment is reported to exist. Ends where the project's own development
+# window (2018-08 on) starts.
+first_holding_month = 1961-04-01
+last_holding_month = 2018-07-01
+
+[series]
+market_dataset = "FACTORS"
+# Total return of the US stock market: Mkt-RF + RF.
+market_columns = ["Mkt-RF", "RF"]
+bill_column = "RF"
+unemployment_series = "UNRATE"
+unemployment_source = "ALFRED"
+periods_per_year = 12
+
+[strategy]
+# At the end of month t, leave the market for month t+1 only if both hold:
+#   the market's total-return level is not strictly above the simple average
+#   of its last `average_months` month-end levels, month t included;
+#   the latest unemployment rate is strictly above the simple average of its
+#   last `unemployment_average_months` observations, the latest included.
+# Otherwise hold the market. Out of the market: the one-month Treasury bill.
+rule = "OUT_WHEN_TREND_DOWN_AND_UNEMPLOYMENT_UP"
+average_months = 10
+unemployment_average_months = 12
+# The vintage read at the end of month t is the one in force on the last
+# calendar day of t. All its observations come from that one vintage, and its
+# latest must be month t-1: anything else stops the run, nothing is filled.
+vintage = "LAST_CALENDAR_DAY_OF_DECISION_MONTH"
+latest_observation_lag_months = 1
+
+[costs]
+# Fraction of the book per switch. A switch is two orders in a PEA, one fund
+# sold and one bought, at 10 basis points each. The first month's position is
+# taken at no cost in every book.
+declared_rate_per_switch = 0.0020
+stress_multiplier = 2.0
+
+[references]
+# MARKET_BUY_HOLD: the market held throughout.
+# TREND_ONLY: the same trend filter without the unemployment condition, at the
+# same costs. It says whether unemployment adds anything.
+books = ["MARKET_BUY_HOLD", "TREND_ONLY"]
+
+[inference]
+method = "paired_stationary_bootstrap"
+statistic = "SHARPE"
+seed = 20261231
+draws = 10000
+level = 0.95
+mean_block_months = 12
+sensitivity_mean_block_months = [6, 24]
+alpha = 0.05
+# Holm over the two references.
+family = ["MARKET_BUY_HOLD", "TREND_ONLY"]
+max_drawdown_tolerance = 0.02
+
+[concentration]
+# The criterion is read again with the candidate's most profitable exit undone:
+# the market held through it, the switches around it not paid. If it then
+# fails against a reference, the reading against it is at most UNCERTAIN.
+undone_exits = 1
+
+[sensitivities]
+# Reported, never selected from. One parameter moved at a time.
+average_months = [8, 12]
+unemployment_average_months = [9, 15]
+# The rule read on today's revised series instead of the vintages: the size of
+# the look-ahead it would have hidden.
+unemployment_basis = ["LATEST_REVISED"]
+# The criterion re-read from each of these first holding months to the end.
+start_months = [1965-01-01, 1970-01-01, 1975-01-01, 1980-01-01, 1985-01-01, 1990-01-01, 1995-01-01, 2000-01-01, 2005-01-01]
+
+[[regimes]]
+name = "1961-1969"
+first = 1961-04-01
+last = 1969-12-01
+
+[[regimes]]
+name = "1970-1979"
+first = 1970-01-01
+last = 1979-12-01
+
+[[regimes]]
+name = "1980-1989"
+first = 1980-01-01
+last = 1989-12-01
+
+[[regimes]]
+name = "1990-1999"
+first = 1990-01-01
+last = 1999-12-01
+
+[[regimes]]
+name = "2000-2009"
+first = 2000-01-01
+last = 2009-12-01
+
+[[regimes]]
+name = "2010-2018"
+first = 2010-01-01
+last = 2018-07-01
