@@ -44,8 +44,10 @@ rule = "OUT_WHEN_TREND_DOWN_AND_UNEMPLOYMENT_UP"
 average_months = 10
 unemployment_average_months = 12
 # The vintage read at the end of month t is the one in force on the last
-# calendar day of t. All its observations come from that one vintage, and its
-# latest must be month t-1: anything else stops the run, nothing is filled.
+# calendar day of t. All its observations come from that one vintage, the latest
+# read being month t-1. Amended 2026-12-31, before any signal or return: seven
+# vintages of 1961-1963 already hold month t; that rate is left unread. A
+# vintage that ends before t-1 or lacks a month stops the run, nothing is filled.
 vintage = "LAST_CALENDAR_DAY_OF_DECISION_MONTH"
 latest_observation_lag_months = 1
 

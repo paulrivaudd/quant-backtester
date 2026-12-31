@@ -30,6 +30,7 @@ import sys
 import time as clock_time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
@@ -53,7 +54,10 @@ from quant_backtester.research.sa19_unemployment import (
 
 ROOT = Path(__file__).resolve().parents[1]
 STUDY = ROOT / "research" / "SA19" / "trend_unemployment.toml"
-VINTAGES_PER_FILE = 8
+VINTAGES_PER_FILE = 12
+"""ALFRED serves at most twelve columns and drops the rest in silence (2026-12-31)."""
+CONCURRENT_REQUESTS = 4
+"""An export takes the provider about ten seconds."""
 ATTEMPTS = 4
 PAUSE_SECONDS = 0.5
 AS_PUBLISHED = "AS_PUBLISHED"
@@ -163,9 +167,10 @@ def _acquire_into(
     window = study["window"]
     count = longest_average(study)
     months = decision_months(window["first_holding_month"], window["last_holding_month"])
-    files: list[dict[str, Any]] = []
 
-    def fetch(name: str, basis: str, vintages: Sequence[date], start: date, end: date) -> str:
+    def fetch(
+        name: str, basis: str, vintages: Sequence[date], start: date, end: date
+    ) -> tuple[dict[str, Any], str]:
         bodies: list[str] = []
 
         def keeping(url: str) -> str:
@@ -177,33 +182,47 @@ def _acquire_into(
         )
         payload = bodies[0].encode("utf-8")
         (archive / name).write_bytes(payload)
-        files.append(
-            {
-                "file": name,
-                "basis": basis,
-                "url": raw.request["url"],
-                "sha256": hashlib.sha256(payload).hexdigest(),
-                "retrieved_at_utc": raw.retrieved_at_utc.isoformat(),
-                "vintages": [day.isoformat() for day in vintages],
-            }
-        )
-        return bodies[0]
+        record = {
+            "file": name,
+            "basis": basis,
+            "url": raw.request["url"],
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "retrieved_at_utc": raw.retrieved_at_utc.isoformat(),
+            "vintages": [day.isoformat() for day in vintages],
+        }
+        return record, bodies[0]
 
-    for low in range(0, len(months), VINTAGES_PER_FILE):
-        group = months[low : low + VINTAGES_PER_FILE]
-        text = fetch(
+    def fetch_group(group: Sequence[date]) -> dict[str, Any]:
+        days = [vintage_day(month) for month in group]
+        record, text = fetch(
             f"{series}_{group[0]:%Y%m}_{group[-1]:%Y%m}.csv",
             AS_PUBLISHED,
-            [vintage_day(month) for month in group],
+            days,
             shifted(group[0], -count),
             group[-1],
         )
-        parsed = parse_vintages(text, series, [vintage_day(month) for month in group])
-        for month in group:
-            known_rates(parsed[vintage_day(month)], month, count)
+        parsed = parse_vintages(text, series, days)
+        for month, day in zip(group, days, strict=True):
+            known_rates(parsed[day], month, count)
+        return record
+
+    groups = [
+        months[low : low + VINTAGES_PER_FILE] for low in range(0, len(months), VINTAGES_PER_FILE)
+    ]
+    with ThreadPoolExecutor(max_workers=CONCURRENT_REQUESTS) as pool:
+        # The records come back in the order of the groups, not of the answers;
+        # a failure drops the requests not yet sent.
+        try:
+            files = list(pool.map(fetch_group, groups))
+        except BaseException:
+            pool.shutdown(cancel_futures=True)
+            raise
     today = clock().date()
     end = shifted(months[-1], -1)
-    text = fetch(f"{series}_latest.csv", LATEST_REVISED, [today], shifted(months[0], -count), end)
+    record, text = fetch(
+        f"{series}_latest.csv", LATEST_REVISED, [today], shifted(months[0], -count), end
+    )
+    files.append(record)
     known_rates(parse_vintages(text, series, [today])[today], months[-1], len(months) + count - 1)
     coverage = {
         "archive": archive.name,

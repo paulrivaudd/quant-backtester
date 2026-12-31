@@ -77,10 +77,11 @@ def test_a_file_that_is_not_the_vintages_asked_for_is_refused(text: str, message
 def test_a_decision_reads_the_months_up_to_the_one_before_it() -> None:
     observations = {month: 50 + index for index, month in enumerate(months(4))}
     assert known_rates(observations, date(2000, 5, 1), 3) == (51, 52, 53)
-    # The month being decided in is not published yet: a vintage that has it
-    # is a later one.
-    with pytest.raises(ValueError, match="ends at 2000-04, not 2000-03"):
-        known_rates(observations, date(2000, 4, 1), 3)
+    # Published before the month ended, as in 1961: left unread, the same lag.
+    assert known_rates(observations, date(2000, 4, 1), 3) == (50, 51, 52)
+    # Two months ahead is a later vintage than the decision's.
+    with pytest.raises(ValueError, match="ends at 2000-04, not 2000-02"):
+        known_rates(observations, date(2000, 3, 1), 1)
     with pytest.raises(ValueError, match="ends at 2000-04, not 2000-05"):
         known_rates(observations, date(2000, 6, 1), 3)
     with pytest.raises(ValueError, match="ends at nothing"):

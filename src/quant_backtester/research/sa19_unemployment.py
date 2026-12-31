@@ -9,9 +9,10 @@ together, and the exits of a book, with the best of them undone.
 
 Availability. Market returns are ``RESTATED`` research series, labelled by the
 month they describe. Unemployment is point in time: the decision at the end of
-month *t* reads the ALFRED vintage in force on the last calendar day of *t*,
-whose latest observation is month *t-1*. A vintage that holds anything else is
-refused; nothing is filled.
+month *t* reads the ALFRED vintage in force on the last calendar day of *t*, up
+to month *t-1*. Seven vintages of 1961 to 1963 already hold month *t*, published
+in its last days: that rate is left unread, so that every decision has the same
+lag. A vintage that stops short of *t-1* is refused; nothing is filled.
 
 The functions are pure and perform no I/O; the scripts hand them the archived
 text and the parsed returns.
@@ -122,7 +123,9 @@ def _tenths(cell: str) -> int:
 
 
 def known_rates(observations: Mapping[date, int], month: date, count: int) -> tuple[int, ...]:
-    """Return the last ``count`` rates known at the end of ``month``, oldest first.
+    """Return the ``count`` rates up to the month before ``month``, oldest first.
+
+    A rate of ``month`` itself, published before it ended, is left unread.
 
     Parameters
     ----------
@@ -136,14 +139,15 @@ def known_rates(observations: Mapping[date, int], month: date, count: int) -> tu
     Raises
     ------
     ValueError
-        If the latest observation is not month *t-1*, or one of the ``count``
-        months up to it is missing. A hole is refused, never filled.
+        If the vintage ends before month *t-1* or after month *t*, or one of
+        the ``count`` months up to *t-1* is missing. A hole is refused, never
+        filled.
     """
     if count < 1:
         raise ValueError("at least one observation is read")
     latest = max(observations, default=None)
     expected = shifted(month, -1)
-    if latest != expected:
+    if latest is None or not expected <= latest <= month:
         raise ValueError(
             f"the vintage read at the end of {month:%Y-%m} ends at "
             f"{'nothing' if latest is None else f'{latest:%Y-%m}'}, not {expected:%Y-%m}"

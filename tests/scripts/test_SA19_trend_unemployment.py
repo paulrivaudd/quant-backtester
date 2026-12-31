@@ -134,6 +134,15 @@ def test_the_archive_holds_one_vintage_per_decision_and_says_no_rate(tmp_path: P
         acquired(folder)
 
 
+def test_the_committed_record_names_every_vintage_of_the_frozen_window() -> None:
+    study = runner.load_study()
+    record = json.loads((runner.ROOT / study["unemployment_inputs"]).read_text(encoding="utf-8"))
+    kept = [day for entry in record["files"] for day in entry["vintages"]]
+    asked = [vintage_day(month).isoformat() for month in decision_months(FIRST, LAST)]
+    assert kept[:-1] == asked and record["files"][-1]["basis"] == runner.LATEST_REVISED
+    assert (record["series"], record["source"]) == ("UNRATE", "ALFRED")
+
+
 def test_a_vintage_without_the_month_before_leaves_no_archive(tmp_path: Path) -> None:
     rates = drawn_rates()
     del rates[date(2013, 9, 1)]

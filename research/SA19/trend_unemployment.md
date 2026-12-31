@@ -64,6 +64,20 @@ unrevised data before it. That was not checked at the source: ALFRED is not
 reachable from where this was written. If the acquisition shows otherwise, the
 window is amended before any return is computed.
 
+**Amended 2026-12-31, once the vintages could be read and before any signal or
+return was computed.**
+
+- The March 1961 vintage exists at ALFRED, and so does one for each of the 688
+  decisions. The window stands.
+- Seven vintages already hold month *t* itself, published in its last days:
+  May and August 1961, January, May and October 1962, January and October 1963.
+  The text above would have stopped the run on them. That rate is left unread
+  and the rule reads *t-1*, as everywhere else: one lag for every decision, the
+  more cautious of the two choices. It can only matter in those seven months.
+- ALFRED serves at most twelve vintages a request and drops the others in
+  silence. The acquisition asks for twelve and refuses a file that does not
+  hold exactly the vintages it asked for.
+
 ## The rule
 
 At the end of each month *t*:
@@ -175,7 +189,7 @@ leads the project's common ranking: half World, half S&P 500, rebalanced
    below.
 2. The vintages are acquired, archived under `runs/` and their hashes committed
    in `research/SA19/unemployment_inputs.json`. Coverage is checked without
-   computing a signal.
+   computing a signal. Done on 2026-12-31: 59 files, 688 vintages.
 3. The code and its tests are written on synthetic data, the look-ahead guard
    included.
 4. One run, on the owner's machine: the French archive exists only there.

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### SA19: a trend filter that waits for unemployment, frozen and not run (2026-12-31)
+- **Hypothesis `sa19_trend_unemployment_long_history_usd`**, its prediction and
+  its refutation criterion, in `research/SA19/trend_unemployment.md` and
+  `.toml`: the US stock market is left for Treasury bills only when its
+  ten-month trend is down and unemployment is above its twelve-month average.
+  1961-04 to 2018-07, against the market held and the same filter without
+  unemployment. **No return has been computed.**
+- **Unemployment is read as it was published**: 688 ALFRED vintages, one per
+  month end, acquired by `scripts/SA19_acquire_unemployment.py` and recorded in
+  `research/SA19/unemployment_inputs.json`. Seven vintages of 1961 to 1963
+  already held the current month; the design was amended to leave it unread,
+  before any signal was computed.
+- `research/sa19_unemployment.py` and `scripts/SA19_run_trend_unemployment.py`.
+- No stored series and no published result changes.
+
 ### A price Yahoo serves late fills the hole it left (2026-12-31)
 - **`VALUE_COMPLETED` (`WARNING`)**: a bar stored without one of its prices
   takes it from the next fetch that has it. It used to be treated as a revision,
