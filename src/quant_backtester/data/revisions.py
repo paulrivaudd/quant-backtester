@@ -13,6 +13,11 @@ a diff someone reviews - not in a data file nobody reads.
 Default policy: the canonical history is stable. An unaccepted revision is
 logged and ignored. This is what stops the same backtest from quietly printing a
 different number three weeks later.
+
+One thing is not a decision: a price that was never there. A missing price of an
+instrument with no second source is filled in by the updater when the provider
+serves it later, because no number we stored moves
+(``quant_backtester.data.updater``, ``VALUE_COMPLETED``).
 """
 
 from __future__ import annotations
@@ -403,6 +408,35 @@ class AcceptedRevisions:
             instrument_id, source, table, observation_date, field, old_value, new_value
         )
         return key in self._keys
+
+    def withdraws(
+        self, instrument_id: str, source: str, table: str, observation_date: date, field: str
+    ) -> bool:
+        """Return whether a review accepted that this value is gone.
+
+        Parameters
+        ----------
+        instrument_id, source, table, observation_date, field
+            The value, named as in :meth:`is_accepted`.
+
+        Returns
+        -------
+        bool
+            ``True`` when a decision replaces it by a missing value. The hole is
+            then the reviewed state, and is not to be filled in on its own.
+        """
+        return any(
+            math.isnan(revision.new_value)
+            and (
+                revision.instrument_id,
+                revision.source,
+                revision.table,
+                revision.observation_date,
+                revision.field,
+            )
+            == (instrument_id, source, table, observation_date, field)
+            for revision in self._revisions
+        )
 
 
 def _rows_by_date(frame: pd.DataFrame, key_column: str, side: str) -> dict[date, dict[str, Any]]:

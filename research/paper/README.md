@@ -49,9 +49,9 @@ late. `paper_trade.py` prints which series a session waits for
 - **Uncommitted code** (the logs themselves apart).
 - **Another contract**: a changed rule, cost, capital, schedule or universe
   is a new plan, with a new name and a new start.
-- **A logged session that comes out differently**: a bar a provider served
-  late, or a revised value. The log keeps what was done at the time; someone
-  reviews before the run goes on. Nothing is absorbed.
+- **A logged session that comes out differently**: a bar, or a missing price,
+  that a provider served late, or a revised value. The log keeps what was done
+  at the time; someone reviews before the run goes on. Nothing is absorbed.
 
 The paper store is local and not committed. It was seeded from the study's
 store and is extended by fetches archived under its `raw/`. If it is lost, a

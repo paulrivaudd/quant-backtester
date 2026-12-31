@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A price Yahoo serves late fills the hole it left (2026-12-31)
+- **`VALUE_COMPLETED` (`WARNING`)**: a bar stored without one of its prices
+  takes it from the next fetch that has it. It used to be treated as a revision,
+  logged and ignored, so the hole was permanent.
+- **No stored price moves.** An instrument with a second source (CW8, ESE) is
+  never completed: Euronext may already have supplied the bar. A volume, a price
+  that would make the bar inconsistent, and a hole a review accepted are left
+  alone too.
+- **A rebuild applies the rule to the archived fetches**, so it can fill an old
+  hole. The comparison of 2026-12-30 saw a missing close served later on CW8 and
+  ESE only, which the rule does not touch.
+- On the paper run, a price that arrives after its session was logged can stop
+  the run for review, as a late bar already did.
+- No stored series and no published result changes.
+
 ### An action Yahoo reports late is named instead of dropped in silence (2026-12-31)
 - **`ACTION_NOT_STORED` (`WARNING`)**: an update stores only the actions of the
   days it asks for again, about the last five sessions. A dividend Yahoo adds
