@@ -18,8 +18,8 @@ The tree it writes lives under ``market_data/``: ``metadata/`` is committed,
 to decide is in the metadata, so the same command on the same archive rebuilds
 the same clean layer.
 
-This is the only place in the project that touches the network on purpose, and
-it never runs from a test.
+It reads live providers, like the other download scripts, and nothing in ``src/``
+runs it. Its tests replace the providers and the clock.
 """
 
 from __future__ import annotations
