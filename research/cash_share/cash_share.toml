@@ -1,0 +1,82 @@
+# A fixed money-market share beside CW8 and ESE: frozen design.
+#
+# Written 2026-12-31, before any book below was run.
+# research/cash_share/cash_share.md explains each entry. The script reads this
+# file and nothing else for its parameters; a change after the first run is a
+# new hypothesis, not a correction.
+
+written_on = 2026-12-31
+hypothesis_id = "cash_share_beside_world_sp500"
+
+[mix]
+# Share of the book in the money market, the rest in equities. All four are
+# published; none is selected.
+shares = [0.0, 0.10, 0.20, 0.30]
+# Largest gap between a weight and its target that sends no order.
+rebalance_band = 0.03
+
+[funds]
+# SA16's frozen store and window, one engine run per share.
+store = "runs/sa16_store"
+# How the store's SHA-256 begins, as SA16's study recorded it. Another store is
+# refused before any book is run.
+store_digest_prefix = "677397e6fb770978"
+first_session = 2018-08-01
+last_session = 2026-10-30
+# The equity part, in equal halves.
+equity_ids = ["ETF_WORLD", "ETF_SP500_PEA"]
+# XEON stands in for a PEA money-market fund: see the note.
+money_id = "ETF_MONETARY_EUR"
+sessions_per_year = 252
+
+[long]
+# The French factor file of SA16's long-history archive, unchanged: the run
+# refuses bytes that do not hash to the record.
+archive = "runs/sa16_long_inputs_20261114"
+inputs = "research/SA16/long_history_inputs.json"
+market_columns = ["Mkt-RF", "RF"]
+bill_column = "RF"
+periods_per_year = 12
+first_month = 1926-07-01
+last_month = 2018-07-01
+# Length of the rolling windows, one starting every month.
+rolling_months = 120
+
+[costs]
+# Funds: the project's cost model (5 bp commission, 1 EUR minimum, 3 bp half
+# spread, 2 bp slippage). Long series: the same 10 bp of traded value, one way.
+long_rate = 0.0010
+stress_multiplier = 2.0
+
+[reading]
+# The statement fails on a series if, for any share c, the maximum drawdown is
+# further than this from 1 - (1 - D)^(1 - c), D being the drawdown at c = 0, or
+# the Sharpe ratio of returns in excess of the money market is further than
+# this from the one at c = 0.
+drawdown_tolerance = 0.03
+sharpe_tolerance = 0.05
+
+[starts]
+# The funds' books re-read from each of these sessions on: a slice of the same
+# run, not a new one.
+sessions = [2019-08-01, 2020-08-03, 2021-08-02, 2022-08-01, 2023-08-01]
+
+[[regimes]]
+name = "1926-1949"
+first = 1926-07-01
+last = 1949-12-01
+
+[[regimes]]
+name = "1950-1969"
+first = 1950-01-01
+last = 1969-12-01
+
+[[regimes]]
+name = "1970-1989"
+first = 1970-01-01
+last = 1989-12-01
+
+[[regimes]]
+name = "1990-2018"
+first = 1990-01-01
+last = 2018-07-01

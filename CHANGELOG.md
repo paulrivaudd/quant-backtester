@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### A fixed money-market share beside CW8 and ESE, frozen and run once (2027-01-01)
+- **Run once at `6105ef8`: `SUPPORTED_RETROSPECTIVE`** on both series, at
+  declared and doubled costs: the share scales the risk down and brings no free
+  gain. Retrospective: 2018-2026 was already examined.
+  - Funds, 2018-08 to 2026-10: 13.75% a year net and -33.6% at worst without
+    money market, 12.62% and -31.0% with 10%, 11.40% and -27.6% with 20%,
+    10.19% and -24.8% with 30%. At doubled costs: 13.73%, 12.59%, 11.39% and
+    10.15%. Sharpe ratio 0.80 to 0.81 in all four.
+  - US market and bills, 1926-07 to 2018-07: 10.02%, 9.58%, 9.02% and 8.43%;
+    -83.7%, -79.8%, -75.4% and -70.0%. Sharpe ratio 0.43 to 0.44.
+  - The prediction was right on every figure it gave.
+  - `results/cash_share/study.md`.
+- **Hypothesis `cash_share_beside_world_sp500`**, its prediction and its
+  refutation criterion, in `research/cash_share/`: 10, 20 or 30% of money
+  market beside half World, half S&P 500 only scales the risk down. The funds
+  over 2018-08 to 2026-10, and the US market with Treasury bills over 1926-07
+  to 2018-07. No share is selected. Committed before any book was run.
+- `research/cash_share.py` and `scripts/run_cash_share.py`.
+- No stored series and no published result changes.
+
 ### SA19: a trend filter that waits for unemployment, frozen and run once (2026-12-31)
 - **Run once at `1af0dc1`: `NOT_SUPPORTED`**, the worse of its two readings.
   Net CAGR 12.1%, Sharpe 0.60, maximum drawdown -29.9%.

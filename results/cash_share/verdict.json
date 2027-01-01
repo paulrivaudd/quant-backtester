@@ -1,0 +1,19 @@
+{
+  "hypothesis_id": "cash_share_beside_world_sp500",
+  "reading": "SUPPORTED_RETROSPECTIVE",
+  "configurations": 4,
+  "readings": {
+    "funds": {
+      "holds_declared": true,
+      "holds_stressed": true,
+      "reading": "SUPPORTED_RETROSPECTIVE"
+    },
+    "long": {
+      "holds_declared": true,
+      "holds_stressed": true,
+      "reading": "SUPPORTED_RETROSPECTIVE"
+    }
+  },
+  "commit": "6105ef8caf0e647f8bd2078dbb398e7d9f651c52",
+  "store_digest": "677397e6fb7709780bbeaecb355a1961a0a759f9ce67d64022ef42ce4aa77de9"
+}
