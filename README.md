@@ -294,7 +294,7 @@ src/quant_backtester/
 tests/           mirrors the package layout
 scripts/         command-line entry points (see docs/ARCHITECTURE.md §13)
 docs/            architecture, data layer, formulas, corporate actions, glossary
-results/         one folder per strategy or study (SA1 ... SA19) and summary/, which compares SA1 to SA14;
+results/         one folder per strategy or study (SA1 ... SA19, cash_share) and summary/, which compares SA1 to SA14;
                  the raw exports of SA15 and SA16 are in a Release (results/ARCHIVE.md)
 runs/            what the study scripts export, run after run; not committed
 market_data/     metadata/ is committed; raw/, clean/ and validation/ are not
@@ -1179,6 +1179,16 @@ market held (10.2%, 0.42, -50.3%), and `NOT_SUPPORTED` against the trend filter
 alone (10.1%, 0.51, -24.6%), whose drawdown is shallower. Three exits out of
 sixteen carry nearly all of the lead over the market
 ([study](results/SA19/trend_unemployment/study.md)).
+
+### A fixed money-market share beside the two funds
+
+Not a strategy: what 10, 20 or 30% in a money-market fund costs and spares
+beside half World, half S&P 500. On 2018-08 to 2026-10, already examined, 20%
+took the net return from 13.75% to 11.40% a year and the maximum drawdown from
+-33.6% to -27.6%; on the US market and Treasury bills over 1926-07 to 2018-07,
+from 10.02% to 9.02% and from -83.7% to -75.4%. The Sharpe ratio does not move:
+less risk, paid for in return. No share is selected
+([study](results/cash_share/study.md)).
 
 ## What a strategy may not do
 
